@@ -6,16 +6,16 @@ export type Beauty = Record<BeautyKey, number> & { lipColor: string; blushColor:
 export type BeautyKey =
   | 'smooth' | 'texture' | 'bright' | 'tone'
   | 'slim' | 'chin' | 'cheek' | 'forehead' | 'eyes' | 'eyeGap' | 'nose' | 'mouth' | 'smile'
-  | 'lip' | 'blush' | 'shadow' | 'brow' | 'light';
+  | 'lip' | 'blush' | 'shadow' | 'brow' | 'light' | 'lift' | 'volume';
 export const BEAUTY0: Beauty = {
   smooth: 0, texture: 40, bright: 0, tone: 0, slim: 0, chin: 0, cheek: 0, forehead: 0, eyes: 0, eyeGap: 0, nose: 0, mouth: 0, smile: 0,
-  lip: 0, blush: 0, shadow: 0, brow: 0, light: 0, lipColor: '#d2495a', blushColor: '#ff7d86', shadowColor: '#a8664f',
+  lip: 0, blush: 0, shadow: 0, brow: 0, light: 0, lift: 0, volume: 0, lipColor: '#d2495a', blushColor: '#ff7d86', shadowColor: '#a8664f',
 };
 export const AUTO_BEAUTY: Partial<Beauty> = { smooth: 45, texture: 45, bright: 15, slim: 18, eyes: 12, lip: 25, blush: 15 };
 export const BEAUTY_GROUPS: { id: 'skin' | 'face' | 'makeup'; label: string; items: { key: BeautyKey; label: string; min: number }[] }[] = [
   { id: 'skin', label: '피부', items: [{ key: 'smooth', label: '매끈하게', min: 0 }, { key: 'texture', label: '피부결', min: 0 }, { key: 'bright', label: '밝게', min: -100 }, { key: 'tone', label: '피부 톤', min: -100 }] },
   { id: 'face', label: '얼굴', items: [
-    { key: 'slim', label: '갸름하게', min: -100 }, { key: 'chin', label: '턱 길이', min: -100 }, { key: 'cheek', label: '광대', min: -100 }, { key: 'forehead', label: '이마', min: -100 },
+    { key: 'lift', label: '리프팅', min: 0 }, { key: 'volume', label: '볼륨', min: 0 }, { key: 'slim', label: '갸름하게', min: -100 }, { key: 'chin', label: '턱 길이', min: -100 }, { key: 'cheek', label: '광대', min: -100 }, { key: 'forehead', label: '이마', min: -100 },
     { key: 'eyes', label: '눈 크기', min: -100 }, { key: 'eyeGap', label: '눈 사이', min: -100 }, { key: 'nose', label: '코 너비', min: -100 }, { key: 'mouth', label: '입 크기', min: -100 }, { key: 'smile', label: '입꼬리', min: -100 }] },
   { id: 'makeup', label: '메이크업', items: [{ key: 'lip', label: '립', min: 0 }, { key: 'blush', label: '블러셔', min: 0 }, { key: 'shadow', label: '섀도', min: 0 }, { key: 'brow', label: '눈썹', min: 0 }, { key: 'light', label: '하이라이터', min: 0 }] },
 ];
@@ -62,6 +62,10 @@ export function faceWarps(b: Beauty, an: Analysis | null, W: number, H: number):
     };
     const scale = (p: Pt, r: number, sx: number, sy: number) => { if (sx || sy) out.push({ k: 'scale', x: p.x, y: p.y, r: fw * r, sx, sy }); };
     const v = (k: BeautyKey) => b[k] / 100;
+    // 리프팅: 볼·턱선·입가를 위쪽 바깥으로 살짝 당긴다
+    for (const [i, s] of [[205, -1], [425, 1]]) push(f[i], 0.32, s * 0.35, -1, v('lift') * 0.035);
+    for (const [i, s] of [[172, 1], [397, -1]]) push(f[i], 0.3, s * 0.4, -1, v('lift') * 0.04);
+    for (const [i, s] of [[61, -1], [291, 1]]) push(f[i], 0.16, s * 0.3, -1, v('lift') * 0.018);
     for (const [i, s] of [[172, 1], [397, -1]]) push(f[i], 0.42, s, -0.25, v('slim') * 0.075);
     push(f[152], 0.38, 0, 1, v('chin') * 0.07);
     for (const [i, s] of [[234, 1], [454, -1]]) push(f[i], 0.34, s, 0, v('cheek') * 0.055);
@@ -162,6 +166,9 @@ function makeup(cv: HTMLCanvasElement, an: Analysis, b: Beauty) {
     paint(2, 'multiply', (b.blush / 100) * 0.42, blob(b.blushColor, [205, 425], 0.19, 0.75));
     paint(fw * 0.03, 'multiply', (b.shadow / 100) * 0.4, fill(b.shadowColor, [SHADOW_L, SHADOW_R]));
     paint(fw * 0.015, 'multiply', (b.brow / 100) * 0.55, fill('#4a352c', [BROW_L, BROW_R]));
+    // 볼륨: 이마·앞볼·콧대·턱끝·애교살은 밝게, 광대 아래와 콧방울 옆은 살짝 어둡게
+    paint(fw * 0.02, 'soft-light', (b.volume / 100) * 0.95, (c) => { blob('#ffffff', [151], 0.2, 0.65)(c); blob('#ffffff', [205, 425], 0.14, 0.8)(c); blob('#ffffff', [6, 197, 5], 0.05, 1.9)(c); blob('#ffffff', [199], 0.1, 0.7)(c); blob('#ffffff', [23, 253], 0.085, 0.4)(c); });
+    paint(fw * 0.03, 'soft-light', (b.volume / 100) * 0.75, blob('#3a2418', [132, 361, 209, 429], 0.11, 1.3));
     paint(2, 'soft-light', (b.light / 100) * 0.9, (c) => { blob('#ffffff', [168, 197], 0.07, 1.8)(c); blob('#ffffff', [151], 0.16, 0.7)(c); blob('#ffffff', [50, 280], 0.12, 0.6)(c); });
   }
 }

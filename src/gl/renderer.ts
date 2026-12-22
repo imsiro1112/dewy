@@ -15,7 +15,9 @@ export const CURVE0: Curve = { m: LINE, r: LINE, g: LINE, b: LINE };
 export const SPLIT0: Split = { sh: 220, sa: 0, hh: 40, ha: 0 };
 export const HSL0: number[] = new Array(24).fill(0);
 import { matchAt, type Match } from '../lib/match';
+export type Light = { x: number; y: number; r: number; amt: number; dim: number; color: string };
 export type RenderInput = {
+  light?: Light | null;
   match?: Match | null; matchAmt?: number;
   params: Params; hsl: number[]; curve: Curve; split: Split;
   look: Look | null; lookAmt: number; fx: number; fxAmt: number;
@@ -45,6 +47,7 @@ uniform vec3 hsl[8]; uniform vec2 hb[8]; uniform float hslOn;
 uniform vec3 splitS; uniform vec3 splitH;
 uniform vec4 lkA; uniform vec4 lkB; uniform vec3 lkS; uniform vec3 lkH; uniform float lkAmt;
 uniform int fx; uniform float fxAmt;
+uniform vec4 lt; uniform vec3 ltColor; uniform float ltDim; uniform vec2 ltAsp;
 varying vec2 uv;
 float luma(vec3 c){ return dot(c, vec3(0.2126,0.7152,0.0722)); }
 float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
@@ -144,6 +147,13 @@ void main(){
     else if (fx == 11) { vec3 acc = vec3(0.0); for (int i = 0; i < 10; i++) { acc += grade(texture2D(src,(uv-0.5)*(1.0-0.14*a*float(i)/10.0)+0.5).rgb); } c = mix(c, acc*0.1, smoothstep(0.05,0.45,dc)); }
     else if (fx == 12) { float l = luma(c); c = mix(c, mix(vec3(0.16,0.06,0.42), vec3(1.0,0.78,0.62), l), a); }
   }
+  if (lt.w > 0.0 || ltDim > 0.0) {
+    float d = length((vec2(uv.x, 1.0-uv.y) - lt.xy)*ltAsp) / max(lt.z, 0.05);
+    float f = exp(-d*d*2.2);
+    c *= 1.0 - ltDim*0.55*(1.0-f);
+    c = screen(c, ltColor*f*lt.w*0.7);
+    c *= 1.0 + f*lt.w*0.12*ltColor;
+  }
   c *= 1.0 - vignette*smoothstep(0.3,1.0,dc*1.4142)*0.75;
   c += (hash(floor(uv*grainRes)) - 0.5) * g2 * 0.28;
   gl_FragColor = vec4(clamp(c,0.0,1.0), texture2D(src,uv).a);
@@ -188,7 +198,7 @@ export class Renderer {
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     this.blurP = this.program(FS_BLUR, ['t', 'd']);
     this.mainP = this.program(FS_MAIN, ['src', 'blurTex', 'lut', 'texel', 'grainRes', 'hsl[0]', 'hb[0]', 'hslOn', 'splitS', 'splitH',
-      'lkA', 'lkB', 'lkS', 'lkH', 'lkAmt', 'fx', 'fxAmt', ...PARAM_KEYS]);
+      'lkA', 'lkB', 'lkS', 'lkH', 'lkAmt', 'fx', 'fxAmt', 'lt', 'ltColor', 'ltDim', 'ltAsp', ...PARAM_KEYS]);
     this.lutTex = this.tex();
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -318,6 +328,12 @@ export class Renderer {
     gl.uniform3fv(m.u.lkH, new Float32Array(lk?.h ?? [0, 0, 0]));
     gl.uniform1i(m.u.fx, inp.fxAmt > 0 ? inp.fx : 0);
     gl.uniform1f(m.u.fxAmt, inp.fxAmt / 100);
+    const li = inp.light;
+    gl.uniform4f(m.u.lt, li?.x ?? 0.5, li?.y ?? 0.5, li?.r ?? 0.5, li ? li.amt / 100 : 0);
+    gl.uniform1f(m.u.ltDim, li ? li.dim / 100 : 0);
+    const n = parseInt((li?.color ?? '#ffffff').slice(1), 16);
+    gl.uniform3f(m.u.ltColor, ((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+    gl.uniform2f(m.u.ltAsp, w / long, h / long);
     gl.activeTexture(gl.TEXTURE0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

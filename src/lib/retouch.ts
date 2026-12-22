@@ -2,7 +2,9 @@ import { oriented, type Geo } from './geometry';
 import { inpaint } from './inpaint';
 
 /** 원본 사진 위에 직접 적용하는 편집. 좌표는 원본 기준 0~1, r은 긴 변 기준 */
-export type Op = { t: 'mosaic' | 'blur' | 'clone' | 'erase' | 'smooth' | 'wrinkle' | 'bright'; pts: number[]; r: number; dx?: number; dy?: number };
+export type Op = { t: 'mosaic' | 'blur' | 'clone' | 'erase' | 'smooth' | 'wrinkle' | 'bright' | 'local'; pts: number[]; r: number; dx?: number; dy?: number; strokes?: { pts: number[]; r: number }[]; adj?: Adj };
+/** 부분 조정 값 (-100~100) */
+export type Adj = { bright: number; contrast: number; sat: number; temp: number };
 
 function strokePath(ctx: CanvasRenderingContext2D, pts: number[], w: number, h: number, ox: number, oy: number) {
   ctx.beginPath();
@@ -12,6 +14,7 @@ function strokePath(ctx: CanvasRenderingContext2D, pts: number[], w: number, h: 
 }
 
 export function applyOp(cv: HTMLCanvasElement, op: Op) {
+  if (op.t === 'local') { local(cv, op); return; }
   const W = cv.width, H = cv.height, r = Math.max(1.5, op.r * Math.max(W, H));
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = 0; i < op.pts.length; i += 2) {
@@ -84,6 +87,37 @@ function erase(cv: HTMLCanvasElement, op: Op, r: number, x0: number, y0: number,
   for (let i = 0; i < 4; i++) { so.globalAlpha = 1 / (4 - i); paint(so, 1.06 - i * 0.03); }
   fc.globalCompositeOperation = 'destination-in'; fc.drawImage(soft, 0, 0);
   cv.getContext('2d')!.drawImage(full, bx, by);
+}
+
+/** 부분 조정: 칠한 영역 전체에 한 번만 적용한다 (겹쳐 칠해도 진해지지 않음) */
+function local(cv: HTMLCanvasElement, op: Op) {
+  const strokes = op.strokes ?? [], adj = op.adj;
+  if (!strokes.length || !adj) return;
+  const W = cv.width, H = cv.height, long = Math.max(W, H);
+  let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (const s of strokes) for (let i = 0; i < s.pts.length; i += 2) {
+    const x = s.pts[i] * W, y = s.pts[i + 1] * H, r = s.r * long * 1.1;
+    x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r); x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r);
+  }
+  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(W, Math.ceil(x1)); y1 = Math.min(H, Math.ceil(y1));
+  const bw = x1 - x0, bh = y1 - y0; if (bw <= 0 || bh <= 0) return;
+  const mask = document.createElement('canvas'); mask.width = bw; mask.height = bh;
+  const m = mask.getContext('2d')!; m.lineCap = 'round'; m.lineJoin = 'round'; m.strokeStyle = '#000';
+  for (const s of strokes) {
+    // 가장자리가 부드럽게 이어지도록 폭을 줄여 가며 여러 번 겹친다
+    for (let i = 0; i < 6; i++) { m.globalAlpha = 1 / (6 - i); m.lineWidth = 2 * s.r * long * (1.1 - i * 0.12); strokePath(m, s.pts, W, H, x0, y0); m.stroke(); }
+  }
+  const ctx = cv.getContext('2d')!, data = ctx.getImageData(x0, y0, bw, bh), d = data.data, a = m.getImageData(0, 0, bw, bh).data;
+  const gain = Math.pow(2, (adj.bright / 100) * 0.8), con = 1 + (adj.contrast / 100) * 0.5, sat = 1 + adj.sat / 100, temp = (adj.temp / 100) * 0.16;
+  for (let i = 0; i < d.length; i += 4) {
+    const k = a[i + 3] / 255; if (!k) continue;
+    let r = (d[i] * gain - 128) * con + 128, g = (d[i + 1] * gain - 128) * con + 128, b = (d[i + 2] * gain - 128) * con + 128;
+    r *= 1 + temp; b *= 1 - temp;
+    const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    r = l + (r - l) * sat; g = l + (g - l) * sat; b = l + (b - l) * sat;
+    d[i] += (r - d[i]) * k; d[i + 1] += (g - d[i + 1]) * k; d[i + 2] += (b - d[i + 2]) * k;
+  }
+  ctx.putImageData(data, x0, y0);
 }
 
 /** 화면에 보이는 사진 좌표(0~1) → 원본 좌표(0~1) 변환기 */
