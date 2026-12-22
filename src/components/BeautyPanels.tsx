@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { BEAUTY_GROUPS, type Background, type Beauty, type BeautyKey } from '../lib/beauty';
+import { BEAUTY_GROUPS, PATTERNS, type Background, type Beauty, type BeautyKey } from '../lib/beauty';
 import type { Stretch } from '../lib/warp';
 import { PALETTE } from '../lib/layers';
 import { Swatches } from './Panels';
 import Slider from './Slider';
 import Icon from './Icon';
 
-export type BrushKind = 'heal' | 'wrinkle' | 'bright' | 'push' | 'slimspot' | 'grow';
+export type BrushKind = 'heal' | 'smooth' | 'wrinkle' | 'bright' | 'push' | 'slimspot' | 'grow';
 type Group = 'skin' | 'face' | 'body' | 'makeup';
 const COLORS: Partial<Record<BeautyKey, { field: 'lipColor' | 'blushColor' | 'shadowColor'; list: string[] }>> = {
   lip: { field: 'lipColor', list: ['#d2495a', '#e8705f', '#c22f45', '#e58a9a', '#a8434f', '#8e2f52'] },
@@ -53,7 +53,7 @@ export function BeautyPanel({ beauty, stretch, dirty, onBeauty, onStretch, onCom
             <b className="ring">{i.label.slice(0, 1)}</b><span>{i.label}</span>{beauty[i.key] !== (i.key === 'texture' ? 40 : 0) && <em />}
           </button>
         ))}
-        {group === 'skin' && <><i className="sep" />{brushTool('heal', 'heal', '잡티')}{brushTool('wrinkle', 'brush', '주름')}{brushTool('bright', 'brightness', '다크서클')}</>}
+        {group === 'skin' && <><i className="sep" />{brushTool('smooth', 'blur', '수동 피부')}{brushTool('heal', 'heal', '잡티')}{brushTool('wrinkle', 'brush', '주름')}{brushTool('bright', 'brightness', '부분 밝게')}</>}
         {group === 'body' && <>
           <button className={sel === 'legs' ? 'tool on' : 'tool'} onClick={() => setSel('legs')}><Icon name="sharpen" /><span>다리 길게</span>{!!stretch?.amt && <em />}</button>
           {brushTool('slimspot', 'flip', '날씬하게')}{brushTool('grow', 'effect', '볼륨')}{brushTool('push', 'edit', '밀어서 다듬기')}
@@ -63,18 +63,32 @@ export function BeautyPanel({ beauty, stretch, dirty, onBeauty, onStretch, onCom
   );
 }
 
-export function BgPanel({ bg, onChange, onCommit, onPhoto }: { bg: Background; onChange: (p: Partial<Background>, done?: boolean) => void; onCommit: () => void; onPhoto: () => void }) {
-  const modes = [['none', '원본'], ['blur', '흐리게'], ['remove', '지우기'], ['color', '색상'], ['photo', '사진']] as const;
+export function BgPanel({ bg, ratio, picking, onRatio, onEyedrop, onChange, onCommit, onPhoto }: {
+  bg: Background; ratio: string | null; picking: boolean; onRatio: (id: string | null) => void; onEyedrop: () => void;
+  onChange: (p: Partial<Background>, done?: boolean) => void; onCommit: () => void; onPhoto: () => void;
+}) {
+  const modes = [['none', '원본'], ['blur', '흐리게'], ['remove', '지우기'], ['color', '색상'], ['pattern', '패턴'], ['photo', '사진']] as const;
+  const painted = bg.mode === 'color' || bg.mode === 'pattern';
   return (
-    <div className="sub">
+    <div className="sub bg-panel">
       <div className="chips">
         {modes.map(([m, label]) => (
           <button key={m} className={bg.mode === m ? 'chip on' : 'chip'} onClick={() => (m === 'photo' ? onPhoto() : onChange({ mode: m }, true))}>{label}</button>
         ))}
       </div>
       {bg.mode === 'blur' && <Slider label="흐림" value={bg.amt} min={5} max={100} onChange={(v) => onChange({ amt: v })} onCommit={onCommit} />}
-      {bg.mode === 'color' && <Swatches colors={PALETTE} value={bg.color} onPick={(c) => onChange({ color: c }, true)} />}
+      {bg.mode === 'pattern' && <div className="chips">{PATTERNS.map(([id, label]) => (
+        <button key={id} className={(bg.pattern ?? 'grad') === id ? 'chip on' : 'chip'} onClick={() => onChange({ pattern: id }, true)}>{label}</button>
+      ))}</div>}
+      {painted && <Swatches colors={PALETTE} value={bg.color} onPick={(c) => onChange({ color: c }, true)} />}
+      {painted && <div className="chips"><button className={picking ? 'chip on' : 'chip'} onClick={onEyedrop}>스포이드 (사진에서 색 뽑기)</button></div>}
       {bg.mode === 'remove' && <p className="hint pad">투명 배경 PNG로 저장됩니다</p>}
+      <div className="chips">
+        <span className="chip-label">비율</span>
+        {([[null, '원본'], ['fit11', '1:1'], ['fit45', '4:5'], ['fit916', '9:16']] as const).map(([id, label]) => (
+          <button key={label} className={ratio === id ? 'chip on' : 'chip'} onClick={() => onRatio(id)}>{label}</button>
+        ))}
+      </div>
     </div>
   );
 }

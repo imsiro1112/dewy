@@ -15,6 +15,7 @@ import LayerBox, { hitLayer } from './LayerBox';
 import SaveSheet from './SaveSheet';
 import LightPanel from './LightPanel';
 import { loadImage, renderFile, toInput } from '../lib/export';
+import { personStrokes } from '../lib/people';
 import { BeautyPanel, BgPanel, type BrushKind } from './BeautyPanels';
 import { AUTO_BEAUTY, BEAUTY0, faceWarps, beautify, beautyActive, needsAnalysis, type Background, type Beauty } from '../lib/beauty';
 import { analyze, type Analysis } from '../lib/vision';
@@ -22,39 +23,39 @@ import { inverse, stretchHeight, unstretch, type Stretch, type Warp } from '../l
 import { CurvePanel, FramePanel, HslPanel, LayerPanel, ShapePanel, SplitPanel, StickerPanel, Swatches, ThumbRow } from './Panels';
 
 export type Entry = { id: string; file: Blob; state?: Partial<EditState>; assets?: Record<string, Blob> };
-type Props = { entry: Entry; initialTool?: string; onExit: () => void };
-type Tab = 'beauty' | 'frame' | 'tools' | 'deco' | 'filter' | 'adjust' | 'effect';
-type Sub = null | 'light' | 'bg' | 'hsl' | 'curve' | 'split' | 'sticker' | 'shape';
-type BrushMode = 'mosaic' | 'blur' | 'clone' | 'draw' | 'erase' | 'local' | BrushKind;
+type Props = { entry: Entry; initialTool?: string; onExit: () => void; onEnhance: (f: File) => void };
+type Tab = 'fav' | 'beauty' | 'frame' | 'tools' | 'deco' | 'erase' | 'hd' | 'filter' | 'adjust' | 'effect' | 'bg';
+type Sub = null | 'light' | 'hsl' | 'curve' | 'split' | 'sticker' | 'shape';
+type BrushMode = 'mosaic' | 'blur' | 'clone' | 'draw' | 'erase' | 'person' | 'local' | BrushKind;
 type Brush = { mode: BrushMode; size: number; color: string; ops: Op[]; strokes: Stroke[]; warps: Warp[]; adj: Adj; src?: [number, number]; srcView?: [number, number]; off?: [number, number] };
 
 const TABS: { id: Tab; label: string }[] = [
-  { id: 'frame', label: '템플릿' }, { id: 'beauty', label: '뷰티' }, { id: 'tools', label: '도구' }, { id: 'deco', label: '꾸미기' },
-  { id: 'filter', label: '필터' }, { id: 'adjust', label: '조정' }, { id: 'effect', label: '이펙트' },
+  { id: 'fav', label: '★' }, { id: 'frame', label: '템플릿' }, { id: 'tools', label: '도구' }, { id: 'beauty', label: '뷰티' }, { id: 'deco', label: '꾸미기' },
+  { id: 'erase', label: '부분 지우개' }, { id: 'hd', label: '화질 개선' }, { id: 'filter', label: '필터' }, { id: 'adjust', label: '조정' }, { id: 'effect', label: '이펙트' }, { id: 'bg', label: '배경' },
 ];
 export const ADJUST: { key: ParamKey; label: string; min: number }[] = [
   { key: 'brightness', label: '밝기', min: -100 }, { key: 'brilliance', label: '휘도', min: -100 },
   { key: 'contrast', label: '대비', min: -100 }, { key: 'saturation', label: '채도', min: -100 },
   { key: 'vibrance', label: '색 선명도', min: -100 }, { key: 'sharpen', label: '선명하게', min: 0 },
-  { key: 'clarity', label: '텍스처', min: -100 }, { key: 'blur', label: '흐리게', min: 0 },
+  { key: 'clarity', label: '부분 대비', min: -100 }, { key: 'detail', label: '텍스처', min: -100 }, { key: 'lux', label: '럭스', min: 0 }, { key: 'blur', label: '흐리게', min: 0 },
   { key: 'highlights', label: '하이라이트', min: -100 }, { key: 'shadows', label: '그림자', min: -100 },
   { key: 'dehaze', label: '디헤이즈', min: -100 }, { key: 'temperature', label: '온도', min: -100 },
   { key: 'tint', label: '틴트', min: -100 }, { key: 'vignette', label: '비네트', min: -100 },
   { key: 'grain', label: '그레인', min: 0 },
 ];
-const BRUSH_TITLE: Record<BrushMode, string> = { mosaic: '모자이크', blur: '모자이크', clone: '복제', heal: '잡티 지우기', draw: '브러시', erase: '부분 지우개', local: '부분 조정', wrinkle: '주름 지우기', bright: '다크서클', push: '밀어서 다듬기', slimspot: '날씬하게', grow: '볼륨' };
+const BRUSH_TITLE: Record<BrushMode, string> = { mosaic: '모자이크', blur: '모자이크', person: '인물 지우개', smooth: '수동 피부', clone: '복제', heal: '잡티 지우기', draw: '브러시', erase: '부분 지우개', local: '부분 조정', wrinkle: '주름 지우기', bright: '부분 밝게', push: '밀어서 다듬기', slimspot: '날씬하게', grow: '볼륨' };
 const WARP_MODES: BrushMode[] = ['push', 'slimspot', 'grow'];
 const same = (a: EditState, b: EditState) => JSON.stringify(a) === JSON.stringify(b);
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 const free = (c: HTMLCanvasElement) => { c.width = c.height = 0; };
 
-export default function Editor({ entry, initialTool, onExit }: Props) {
+export default function Editor({ entry, initialTool, onExit, onEnhance }: Props) {
   const first = useMemo(() => normalize(entry.state), [entry.state]);
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [error, setError] = useState('');
   const [st, setSt] = useState<EditState>(first);
-  const [tab, setTab] = useState<Tab>(() => (({ crop: 'tools', mosaic: 'tools', filter: 'filter', effect: 'effect', text: 'deco', frame: 'frame', beauty: 'beauty', bg: 'tools' } as Record<string, Tab>)[initialTool ?? ''] ?? 'adjust'));
+  const [tab, setTab] = useState<Tab>(() => (({ crop: 'tools', mosaic: 'tools', filter: 'filter', effect: 'effect', text: 'deco', frame: 'frame', beauty: 'beauty', touch: 'beauty', person: 'erase', bg: 'bg' } as Record<string, Tab>)[initialTool ?? ''] ?? 'adjust'));
   const [tool, setTool] = useState<ParamKey | null>(ADJUST.some((a) => a.key === initialTool) ? (initialTool as ParamKey) : null);
   const [sub, setSub] = useState<Sub>(null);
   const [cropping, setCropping] = useState(false);
@@ -72,6 +73,9 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   const [my, setMy] = useState<MyFilter[]>(loadMy);
   const [favs, setFavs] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('dewy-fav') ?? '[]'); } catch { return []; } });
   const [, bump] = useState(0);
+  const [picking, setPicking] = useState(false);
+  const [pins, setPins] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('dewy-pins') ?? '["auto","crop","bg-blur","person","text"]'); } catch { return []; } });
+  const [pinEdit, setPinEdit] = useState(false);
 
   const hist = useRef({ stack: [first], i: 0 });
   const stRef = useRef(st); stRef.current = st;
@@ -233,7 +237,9 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
     if (initialTool === 'mosaic') startBrush('mosaic');
     if (initialTool === 'text') setTextEdit({ value: '' });
     if (initialTool === 'beauty') ensureAnalysis();
-    if (initialTool === 'bg') { setSub('bg'); ensureAnalysis(); }
+    if (initialTool === 'bg') ensureAnalysis();
+    if (initialTool === 'person') startBrush('person');
+    if (initialTool === 'touch') { ensureAnalysis(); startBrush('smooth'); }
   }, [img]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleAuto = () => {
@@ -249,6 +255,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
     setBrush({ mode, size: mode === 'heal' ? 25 : 40, color: PALETTE[2], ops: [], strokes: [], warps: [], adj: { bright: 30, contrast: 0, sat: 0, temp: 0 } });
     if (mode === 'clone') say('복사해 올 곳을 먼저 탭하세요');
     if (mode === 'erase') say('지울 대상을 넉넉히 칠하세요');
+    if (mode === 'person') ensureAnalysis();
   };
   const brushRadius = (b: Brush) => (b.mode === 'draw' ? 0.004 + (b.size / 100) * 0.04 : 0.012 + (b.size / 100) * 0.08);
   const finishStroke = (pts: number[]) => {
@@ -290,11 +297,20 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
     } else if (b.mode === 'erase') {
       setBusy('지우는 중…');
       setTimeout(() => { setBrush({ ...b, ops: [...b.ops, { t: 'erase', pts: sp, r }] }); setTimeout(() => setBusy(''), 30); }, 40);
+    } else if (b.mode === 'person') {
+      erasePerson(sp[sp.length - 2], sp[sp.length - 1]);
     } else if (b.mode === 'local') {
       // 이번에 칠한 것들을 편집 하나로 묶어, 값을 바꾸면 전체가 함께 바뀌게 한다
       const strokes = [...(b.ops[0]?.strokes ?? []), { pts: sp, r }];
       setBrush({ ...b, ops: [{ t: 'local', pts: [], r: 0, strokes, adj: b.adj }] });
     } else setBrush({ ...b, ops: [...b.ops, { t: b.mode as Op['t'], pts: sp, r }] });
+  };
+  const erasePerson = async (u: number, v: number) => {
+    const a = await ensureAnalysis(); if (!a || !img) return;
+    const strokes = personStrokes(a.raw, u, v, img.naturalWidth, img.naturalHeight);
+    if (!strokes) { say('그 자리에서 사람을 찾지 못했어요. 브러시 지우개로 칠해 주세요'); return; }
+    setBusy('지우는 중…');
+    setTimeout(() => { setBrush((b) => b && { ...b, ops: [...b.ops, { t: 'erase', pts: [], r: 0, strokes }] }); setTimeout(() => setBusy(''), 30); }, 40);
   };
   const brushUndo = () => {
     const b = brush; if (!b) return;
@@ -334,6 +350,14 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
     const p = ptr.current; if (!p || p.id !== e.pointerId) return;
     ptr.current = null; setTrail(null);
     if (p.multi || e.type === 'pointercancel') return;
+    if (picking && view.current) {
+      const v = view.current, x = Math.round(p.pts[0] * (v.width - 1)), y = Math.round(p.pts[1] * (v.height - 1));
+      if (x >= 0 && y >= 0 && x < v.width && y < v.height) {
+        const d = v.getContext('2d')!.getImageData(x, y, 1, 1).data;
+        setBg({ color: '#' + [d[0], d[1], d[2]].map((c) => c.toString(16).padStart(2, '0')).join('') }, true);
+      }
+      setPicking(false); return;
+    }
     if (brush) { finishStroke(p.pts); return; }
     if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < 8 && performance.now() - p.t < 400) {
       const hit = hitLayer(st.layers, p.pts[0], p.pts[1], aspect);
@@ -439,6 +463,19 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
     finally { setBusy(''); }
   };
 
+  const enhance = async () => {
+    if (!img) return;
+    setSel(null); setBusy('화질 개선 화면으로 넘어가는 중…');
+    await new Promise((r) => setTimeout(r, 60));
+    try {
+      const s = stRef.current;
+      if (same(s, INIT)) { await persist(); onEnhance(new File([entry.file], 'photo', { type: entry.file.type || 'image/jpeg' })); return; }
+      if (needsAnalysis(s) && !an.current) an.current = await analyze(img);
+      const f = await renderFile(img, s, an.current, assets.current);
+      await persist(); onEnhance(f);
+    } catch (e) { say((e as Error).message); setBusy(''); }
+  };
+
   if (error) return (
     <div className="editor"><div className="stage"><div className="msg">{error}<br /><button className="pill" onClick={onExit}>돌아가기</button></div></div></div>
   );
@@ -452,14 +489,58 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
 
   const h = hist.current, cur = ADJUST.find((a) => a.key === tool);
   const dirty = !same(st, INIT);
-  const pickTab = (t: Tab) => { setTab(t); setSub(null); setSel(null); if (t === 'beauty') ensureAnalysis(); };
+  const subDot = { light: !!st.light, hsl: st.hsl.some((v) => v !== 0), curve: !same({ ...INIT, curve: st.curve }, INIT), split: st.split.sa > 0 || st.split.ha > 0 };
+  const pickTab = (t: Tab) => { setTab(t); setSub(null); setSel(null); setPicking(false); setPinEdit(false); if (t === 'beauty') ensureAnalysis(); };
+  type Tool = { id: string; label: string; icon: string; run: () => void; on?: boolean; dot?: boolean; off?: boolean };
+  const toolSets: Record<'tools' | 'deco' | 'erase' | 'adjust', Tool[]> = {
+    tools: [
+      { id: 'crop', label: '자르기', icon: 'crop', run: () => setCropping(true) },
+      { id: 'rotate', label: '회전', icon: 'rotate', run: () => commit({ ...stRef.current, geo: rotateGeo(stRef.current.geo) }) },
+      { id: 'flip', label: '좌우 반전', icon: 'flip', run: () => commit({ ...stRef.current, geo: flipGeo(stRef.current.geo) }) },
+      { id: 'bg-remove', label: '배경 제거', icon: 'addphoto', run: () => { setBg({ mode: 'remove' }, true); }, on: st.bg.mode === 'remove' },
+      { id: 'bg-blur', label: 'DSLR', icon: 'vignette', run: () => { setBg({ mode: st.bg.mode === 'blur' ? 'none' : 'blur' }, true); }, on: st.bg.mode === 'blur' },
+      { id: 'light', label: '조명', icon: 'flash', run: () => { setTab('tools'); setSub(sub === 'light' ? null : 'light'); }, on: sub === 'light', dot: !!st.light },
+      { id: 'local', label: '부분 조정', icon: 'brilliance', run: () => startBrush('local') },
+      { id: 'mosaic', label: '모자이크', icon: 'mosaic', run: () => startBrush('mosaic') },
+      { id: 'clone', label: '복제', icon: 'clone', run: () => startBrush('clone') },
+      { id: 'heal', label: '잡티 지우기', icon: 'heal', run: () => startBrush('heal') },
+      { id: 'reset', label: '전체 초기화', icon: 'reset', run: () => { setTool(null); commit(INIT); }, off: !dirty },
+    ],
+    deco: [
+      { id: 'text', label: '텍스트', icon: 'text', run: () => setTextEdit({ value: '' }) },
+      { id: 'sticker', label: '스티커', icon: 'sticker', run: () => { setTab('deco'); setSub(sub === 'sticker' ? null : 'sticker'); }, on: sub === 'sticker' },
+      { id: 'shape', label: '도형', icon: 'shape', run: () => { setTab('deco'); setSub(sub === 'shape' ? null : 'shape'); }, on: sub === 'shape' },
+      { id: 'draw', label: '브러시', icon: 'brush', run: () => startBrush('draw') },
+      { id: 'photo', label: '사진 추가', icon: 'addphoto', run: () => photoInput.current?.click() },
+      { id: 'date', label: '날짜', icon: 'date', run: addDate },
+    ],
+    erase: [
+      { id: 'person', label: '인물 지우개', icon: 'eraser', run: () => startBrush('person') },
+      { id: 'erase', label: '브러시 지우개', icon: 'brush', run: () => startBrush('erase') },
+    ],
+    adjust: [
+      { id: 'auto', label: '자동 조정', icon: 'auto', run: toggleAuto, on: st.auto },
+      ...(['hsl', 'curve', 'split'] as const).map((k) => ({ id: k, label: { hsl: 'HSL', curve: '커브', split: '스플릿 톤' }[k], icon: k, on: sub === k, dot: subDot[k], run: () => { setTab('adjust'); setSub(sub === k ? null : k); setTool(null); } })),
+      ...ADJUST.map((a) => ({ id: a.key, label: a.label, icon: { lux: 'effect', detail: 'grain' }[a.key as 'lux' | 'detail'] ?? a.key, on: a.key === tool && !sub, dot: st.params[a.key] !== 0, run: () => { setTab('adjust'); setSub(null); setTool(a.key === tool && !sub ? null : a.key); } })),
+    ],
+  };
+  const allTools = [...toolSets.tools, ...toolSets.deco, ...toolSets.erase, ...toolSets.adjust].filter((t) => t.id !== 'reset');
+  const togglePin = (id: string) => {
+    const next = pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id];
+    setPins(next);
+    try { localStorage.setItem('dewy-pins', JSON.stringify(next)); } catch { /* 저장 불가 시 이번 실행에서만 유지 */ }
+  };
+  const toolButton = (t: Tool, key = t.id) => (
+    <button key={key} className={t.on && !pinEdit ? 'tool on' : 'tool'} disabled={t.off} onClick={pinEdit ? () => togglePin(t.id) : t.run}>
+      <Icon name={t.icon} /><span>{t.label}</span>{pinEdit ? pins.includes(t.id) && <b className="pin">★</b> : t.dot && <em />}
+    </button>
+  );
   const beautyDirty = !same({ ...INIT, beauty: st.beauty, warps: st.warps, stretch: st.stretch }, INIT);
   const pickPreset = (kind: 'filter' | 'effect') => (id: string | null) => {
     const prev = stRef.current[kind];
     const match = kind === 'filter' ? my.find((f) => f.id === id)?.match : undefined;
     commit({ ...stRef.current, [kind]: id ? { id, amt: prev?.id === id ? prev.amt : match ? 100 : kind === 'filter' ? 80 : 70, ...(match && { match }) } : null });
   };
-  const subDot = { light: !!st.light, hsl: st.hsl.some((v) => v !== 0), curve: !same({ ...INIT, curve: st.curve }, INIT), split: st.split.sa > 0 || st.split.ha > 0 };
   const rd = brush ? brushRadius(brush) : 0;
 
   return (
@@ -495,7 +576,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
               return v > 0 && v < 1 ? <i className="stretch-line" style={{ top: `${((L.y + v * L.h) / L.H) * 100}%` }} /> : null;
             })()}
             {brush?.srcView && <i className="clone-src" style={{ left: `${brush.srcView[0] * 100}%`, top: `${brush.srcView[1] * 100}%` }} />}
-            {tab === 'adjust' && sub === 'light' && st.light && !brush && !compare && (() => {
+            {sub === 'light' && st.light && !brush && !compare && (() => {
               const L = layout.current;
               return <i className="light-dot" data-nozoom style={{ left: `${((L.x + st.light.x * L.w) / L.W) * 100}%`, top: `${((L.y + st.light.y * L.h) / L.H) * 100}%`, background: st.light.color }}
                 onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); }}
@@ -539,6 +620,8 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
               ? <div className="chips"><button className="chip" onClick={() => setBrush({ ...brush, src: undefined, srcView: undefined, off: undefined })}>복사할 곳 다시 지정</button></div>
               : <p className="hint">복사해 올 곳을 탭하세요</p>)}
             {brush.mode === 'heal' && <p className="hint">지울 잡티를 탭하거나 문지르세요</p>}
+            {brush.mode === 'person' && <p className="hint">지울 사람을 탭하세요. 주인공과 붙어 있으면 브러시 지우개를 쓰세요</p>}
+            {brush.mode === 'smooth' && <p className="hint">매끈하게 만들 곳을 문지르세요</p>}
             {brush.mode === 'erase' && <p className="hint">지울 대상을 칠하면 주변 무늬로 채웁니다</p>}
             {(brush.mode === 'wrinkle' || brush.mode === 'bright') && <p className="hint">원하는 곳을 문지르세요</p>}
             {brush.mode === 'push' && <p className="hint">밀고 싶은 방향으로 끌어 주세요</p>}
@@ -567,7 +650,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
           ) : <>
             {tab === 'adjust' && sub === 'hsl' && <HslPanel hsl={st.hsl} onChange={(hsl) => live({ hsl })} onCommit={() => commit()} />}
             {tab === 'adjust' && sub === 'curve' && <CurvePanel curve={st.curve} onChange={(curve) => live({ curve })} onCommit={() => commit()} />}
-            {tab === 'adjust' && sub === 'light' && <LightPanel light={st.light} onChange={(light) => live({ light })} onCommit={() => commit()} />}
+            {sub === 'light' && <LightPanel light={st.light} onChange={(light) => live({ light })} onCommit={() => commit()} />}
             {tab === 'adjust' && sub === 'split' && <SplitPanel split={st.split} onChange={(split) => live({ split })} onCommit={() => commit()} />}
             {tab === 'deco' && sub === 'sticker' && <StickerPanel onPick={(s) => addLayer({ kind: 'sticker', size: 0.16, text: s })} />}
             {tab === 'deco' && sub === 'shape' && <ShapePanel onPick={(s) => addLayer({ kind: 'shape', size: 0.3, shape: s, color: '#ffffff', fill: false })} />}
@@ -576,7 +659,13 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
               onAuto={async () => { await needFace(); commit({ ...stRef.current, beauty: { ...stRef.current.beauty, ...AUTO_BEAUTY } }); }}
               onReset={() => commit({ ...st, beauty: BEAUTY0, warps: [], stretch: null })} onBrush={startBrush}
               onGroup={(g) => { if (g === 'face' || g === 'makeup') needFace(); }} />}
-            {tab === 'tools' && sub === 'bg' && <BgPanel bg={st.bg} onChange={setBg} onCommit={() => commit()} onPhoto={() => bgInput.current?.click()} />}
+            {tab === 'bg' && <BgPanel bg={st.bg} onChange={setBg} onCommit={() => commit()} onPhoto={() => bgInput.current?.click()}
+              ratio={st.frame?.id.startsWith('fit') ? st.frame.id : null} picking={picking} onEyedrop={() => { setPicking(!picking); if (!picking) say('사진에서 원하는 색을 탭하세요'); }}
+              onRatio={(id) => commit({ ...stRef.current, frame: id ? { id, color: stRef.current.bg.mode === 'color' ? stRef.current.bg.color : '#ffffff' } : null })} />}
+            {tab === 'hd' && <div className="sub hd-tab">
+              <p className="hint">지금까지 편집한 사진을 더 크고 선명하게 만듭니다. 기기에서 처리해 시간이 걸릴 수 있어요.</p>
+              <button className="pill accent" onClick={enhance} disabled={!img}>AI 화질 개선 시작</button>
+            </div>}
             {tab === 'frame' && <FramePanel frame={st.frame} thumbs={thumbs.frame ?? {}} onPick={(frame) => {
               commit({ ...st, frame: frame && { ...frame, cells: st.frame?.cells } });
               if (frame && COLLAGES[frame.id]) say('+ 칸을 눌러 사진을 넣으세요');
@@ -603,44 +692,17 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
                   : <p className="hint">조정할 항목을 선택하세요</p>}
               </div>
             )}
-            {(tab === 'tools' || tab === 'deco' || tab === 'adjust') && (
-              <div className="tools">
-                {tab === 'tools' && <>
-                  <button className="tool" onClick={() => setCropping(true)}><Icon name="crop" /><span>자르기</span></button>
-                  <button className="tool" onClick={() => commit({ ...st, geo: rotateGeo(st.geo) })}><Icon name="rotate" /><span>회전</span></button>
-                  <button className="tool" onClick={() => commit({ ...st, geo: flipGeo(st.geo) })}><Icon name="flip" /><span>좌우 반전</span></button>
-                  <button className={sub === 'bg' ? 'tool on' : 'tool'} onClick={() => { setSub(sub === 'bg' ? null : 'bg'); ensureAnalysis(); }}><Icon name="addphoto" /><span>배경</span>{st.bg.mode !== 'none' && <em />}</button>
-                  <button className="tool" onClick={() => startBrush('local')}><Icon name="brilliance" /><span>부분 조정</span></button>
-                  <button className="tool" onClick={() => startBrush('erase')}><Icon name="eraser" /><span>부분 지우개</span></button>
-                  <button className="tool" onClick={() => startBrush('mosaic')}><Icon name="mosaic" /><span>모자이크</span></button>
-                  <button className="tool" onClick={() => startBrush('clone')}><Icon name="clone" /><span>복제</span></button>
-                  <button className="tool" onClick={() => startBrush('heal')}><Icon name="heal" /><span>잡티 지우기</span></button>
-                  <button className="tool" disabled={!dirty} onClick={() => { setTool(null); commit(INIT); }}><Icon name="reset" /><span>전체 초기화</span></button>
-                </>}
-                {tab === 'deco' && <>
-                  <button className="tool" onClick={() => setTextEdit({ value: '' })}><Icon name="text" /><span>텍스트</span></button>
-                  <button className={sub === 'sticker' ? 'tool on' : 'tool'} onClick={() => setSub(sub === 'sticker' ? null : 'sticker')}><Icon name="sticker" /><span>스티커</span></button>
-                  <button className={sub === 'shape' ? 'tool on' : 'tool'} onClick={() => setSub(sub === 'shape' ? null : 'shape')}><Icon name="shape" /><span>도형</span></button>
-                  <button className="tool" onClick={() => startBrush('draw')}><Icon name="brush" /><span>브러시</span></button>
-                  <button className="tool" onClick={() => photoInput.current?.click()}><Icon name="addphoto" /><span>사진 추가</span></button>
-                  <button className="tool" onClick={addDate}><Icon name="date" /><span>날짜</span></button>
-                </>}
-                {tab === 'adjust' && <>
-                  <button className={st.auto ? 'tool on' : 'tool'} onClick={toggleAuto}><Icon name="auto" /><span>자동 조정</span></button>
-                  <i className="sep" />
-                  {(['light', 'hsl', 'curve', 'split'] as const).map((k) => (
-                    <button key={k} className={sub === k ? 'tool on' : 'tool'} onClick={() => { setSub(sub === k ? null : k); setTool(null); }}>
-                      <Icon name={k === 'light' ? 'flash' : k} /><span>{{ light: '조명', hsl: 'HSL', curve: '커브', split: '스플릿 톤' }[k]}</span>{subDot[k] && <em />}
-                    </button>
-                  ))}
-                  {ADJUST.map((a) => (
-                    <button key={a.key} className={a.key === tool && !sub ? 'tool on' : 'tool'} onClick={() => { setSub(null); setTool(a.key === tool && !sub ? null : a.key); }}>
-                      <Icon name={a.key} /><span>{a.label}</span>{st.params[a.key] !== 0 && <em />}
-                    </button>
-                  ))}
-                </>}
-              </div>
+            {(tab === 'tools' || tab === 'deco' || tab === 'erase' || tab === 'adjust') && (
+              <div className="tools">{toolSets[tab].map((t) => toolButton(t))}</div>
             )}
+            {tab === 'fav' && <>
+              <div className="cats"><button className="on">즐겨찾기</button><span className="grow" /><button className="pill-s" onClick={() => setPinEdit(!pinEdit)}>{pinEdit ? '완료' : '편집'}</button></div>
+              {pinEdit && <p className="hint">자주 쓰는 도구를 눌러 ★ 표시하세요</p>}
+              <div className="tools">
+                {(pinEdit ? allTools : pins.flatMap((id) => allTools.filter((t) => t.id === id))).map((t) => toolButton(t))}
+                {!pinEdit && !pins.length && <p className="hint">오른쪽 위 편집을 눌러 도구를 담아 주세요</p>}
+              </div>
+            </>}
           </>}
           <nav className="tabs">
             {TABS.map((t) => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => pickTab(t.id)}>{t.label}</button>)}

@@ -15,6 +15,7 @@ function strokePath(ctx: CanvasRenderingContext2D, pts: number[], w: number, h: 
 
 export function applyOp(cv: HTMLCanvasElement, op: Op) {
   if (op.t === 'local') { local(cv, op); return; }
+  if (op.t === 'erase' && op.strokes) { eraseArea(cv, op.strokes); return; }
   const W = cv.width, H = cv.height, r = Math.max(1.5, op.r * Math.max(W, H));
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = 0; i < op.pts.length; i += 2) {
@@ -85,6 +86,34 @@ function erase(cv: HTMLCanvasElement, op: Op, r: number, x0: number, y0: number,
   const full = mk(bw, bh), fc = full.getContext('2d')!; fc.imageSmoothingQuality = 'high'; fc.drawImage(small, 0, 0, bw, bh);
   const soft = mk(bw, bh), so = soft.getContext('2d')!;
   for (let i = 0; i < 4; i++) { so.globalAlpha = 1 / (4 - i); paint(so, 1.06 - i * 0.03); }
+  fc.globalCompositeOperation = 'destination-in'; fc.drawImage(soft, 0, 0);
+  cv.getContext('2d')!.drawImage(full, bx, by);
+}
+
+/** 인물 지우개: 여러 줄로 표현한 영역을 한 번에 채운다 */
+function eraseArea(cv: HTMLCanvasElement, strokes: { pts: number[]; r: number }[]) {
+  const W = cv.width, H = cv.height, long = Math.max(W, H);
+  let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (const s of strokes) for (let i = 0; i < s.pts.length; i += 2) {
+    x0 = Math.min(x0, s.pts[i] * W); x1 = Math.max(x1, s.pts[i] * W); y0 = Math.min(y0, s.pts[i + 1] * H); y1 = Math.max(y1, s.pts[i + 1] * H);
+  }
+  const pad = Math.max(Math.max(x1 - x0, y1 - y0) * 0.6, 24);
+  const bx = Math.max(0, Math.floor(x0 - pad)), by = Math.max(0, Math.floor(y0 - pad));
+  const bw = Math.min(W, Math.ceil(x1 + pad)) - bx, bh = Math.min(H, Math.ceil(y1 + pad)) - by;
+  if (bw <= 0 || bh <= 0) return;
+  const k = Math.min(1, 320 / Math.max(bw, bh)), w = Math.max(16, Math.round(bw * k)), h = Math.max(16, Math.round(bh * k));
+  const mk = (cw: number, ch: number) => { const c = document.createElement('canvas'); c.width = cw; c.height = ch; return c; };
+  const paint = (ctx: CanvasRenderingContext2D, grow: number) => {
+    ctx.lineCap = 'round'; ctx.strokeStyle = '#000';
+    for (const s of strokes) { ctx.lineWidth = 2 * s.r * long * grow; strokePath(ctx, s.pts, W, H, bx, by); ctx.stroke(); }
+  };
+  const small = mk(w, h), sc = small.getContext('2d')!; sc.drawImage(cv, bx, by, bw, bh, 0, 0, w, h);
+  const mask = mk(w, h), mc = mask.getContext('2d')!; mc.scale(w / bw, h / bh); paint(mc, 1.5);
+  const data = sc.getImageData(0, 0, w, h), m = mc.getImageData(0, 0, w, h).data;
+  inpaint(data.data, Uint8Array.from({ length: w * h }, (_, i) => (m[i * 4 + 3] > 40 ? 1 : 0)), w, h);
+  sc.putImageData(data, 0, 0);
+  const full = mk(bw, bh), fc = full.getContext('2d')!; fc.imageSmoothingQuality = 'high'; fc.drawImage(small, 0, 0, bw, bh);
+  const soft = mk(bw, bh), so = soft.getContext('2d')!; paint(so, 1.4);
   fc.globalCompositeOperation = 'destination-in'; fc.drawImage(soft, 0, 0);
   cv.getContext('2d')!.drawImage(full, bx, by);
 }

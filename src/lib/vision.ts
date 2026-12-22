@@ -3,7 +3,7 @@ import { FaceLandmarker, FilesetResolver, ImageSegmenter } from '@mediapipe/task
 
 export type Pt = { x: number; y: number };
 /** faces: 얼굴별 478개 특징점(0~1). person/skin: 사진과 같은 비율의 알파 마스크 */
-export type Analysis = { faces: Pt[][]; person: HTMLCanvasElement; skin: HTMLCanvasElement };
+export type Analysis = { faces: Pt[][]; person: HTMLCanvasElement; skin: HTMLCanvasElement; raw: { w: number; h: number; on: Uint8Array } };
 
 let tools: Promise<{ face: FaceLandmarker; seg: ImageSegmenter }> | null = null;
 function load() {
@@ -56,6 +56,8 @@ export async function analyze(img: HTMLImageElement): Promise<Analysis> {
   // 남길 덩어리에서 몇 픽셀 안쪽까지만 인정해, 떨어져 있는 흐릿한 조각도 지운다
   for (let n = 0; n < 4; n++) { const prev = keep.slice(); for (let i = 0; i < w * h; i++) if (!prev[i] && (prev[i - 1] || prev[i + 1] || prev[i - w] || prev[i + w])) keep[i] = 1; }
   const person = alphaMask(w, h, (i) => (keep[i] ? 1 - bg[i] : 0)), skin = alphaMask(w, h, (i) => body[i] + fs[i]);
+  // 인물 지우개용: 작은 덩어리(멀리 있는 사람)도 남긴 원본 판정
+  const raw = { w, h, on: Uint8Array.from({ length: w * h }, (_, i) => (bg[i] < 0.5 ? 1 : 0)) };
   r.close();
-  return { faces, person, skin };
+  return { faces, person, skin, raw };
 }

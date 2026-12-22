@@ -1,6 +1,6 @@
 export const PARAM_KEYS = [
   'brightness', 'brilliance', 'contrast', 'saturation', 'vibrance', 'sharpen', 'clarity', 'blur',
-  'highlights', 'shadows', 'dehaze', 'temperature', 'tint', 'vignette', 'grain',
+  'highlights', 'shadows', 'dehaze', 'temperature', 'tint', 'vignette', 'grain', 'lux', 'detail',
 ] as const;
 export type ParamKey = (typeof PARAM_KEYS)[number];
 export type Params = Record<ParamKey, number>;
@@ -42,7 +42,7 @@ const FS_MAIN = `precision highp float;
 uniform sampler2D src; uniform sampler2D blurTex; uniform sampler2D lut;
 uniform vec2 texel; uniform vec2 grainRes;
 uniform float brightness, brilliance, contrast, saturation, vibrance, sharpen, clarity, blur,
-  highlights, shadows, dehaze, temperature, tint, vignette, grain;
+  highlights, shadows, dehaze, temperature, tint, vignette, grain, lux, detail;
 uniform vec3 hsl[8]; uniform vec2 hb[8]; uniform float hslOn;
 uniform vec3 splitS; uniform vec3 splitH;
 uniform vec4 lkA; uniform vec4 lkB; uniform vec3 lkS; uniform vec3 lkH; uniform float lkAmt;
@@ -81,6 +81,11 @@ vec3 grade(vec3 c){
   float sat = max(c.r,max(c.g,c.b)) - min(c.r,min(c.g,c.b));
   c = mix(vec3(l), c, 1.0 + vibrance*(1.0-clamp(sat,0.0,1.0)));
   c = clamp(c, 0.0, 1.0);
+  if (lux > 0.0) {
+    c = mix(c, pow(c, vec3(0.78)), (1.0 - smoothstep(0.0,0.6,luma(c)))*lux);
+    c = mix(c, c*c*(3.0-2.0*c), 0.45*lux);
+    c = clamp(mix(vec3(luma(c)), c, 1.0 + 0.22*lux), 0.0, 1.0);
+  }
   if (hslOn > 0.5) {
     vec3 h = rgb2hsv(c);
     float sw = smoothstep(0.04,0.22,h.y), dh = 0.0, ds = 0.0, dl = 0.0;
@@ -120,6 +125,11 @@ vec3 base(vec2 p){
     vec3 n = texture2D(src,p+vec2(texel.x,0.0)).rgb + texture2D(src,p-vec2(texel.x,0.0)).rgb
            + texture2D(src,p+vec2(0.0,texel.y)).rgb + texture2D(src,p-vec2(0.0,texel.y)).rgb;
     c += (c - n*0.25) * sharpen * 1.6;
+  }
+  if (detail != 0.0) {
+    vec2 t = texel*2.5;
+    vec3 m = (texture2D(src,p+t).rgb + texture2D(src,p-t).rgb + texture2D(src,p+vec2(t.x,-t.y)).rgb + texture2D(src,p+vec2(-t.x,t.y)).rgb)*0.25;
+    c += (texture2D(src,p).rgb - m) * detail * 1.1;
   }
   if (clarity != 0.0) c += (c - texture2D(blurTex,p).rgb) * clarity * 0.8;
   if (blur > 0.0) c = mix(c, texture2D(blurTex,p).rgb, smoothstep(0.0,0.2,blur));

@@ -37,7 +37,7 @@ export default function App() {
       {hd ? <Enhance file={hd} onExit={() => setHd(null)} onEdit={(b) => { setHd(null); open(b); }} />
         : batch ? <Batch files={batch} recents={recents} onExit={() => setBatch(null)} />
         : entry
-        ? <Editor key={entry.id} entry={entry} initialTool={tool} onExit={() => { setEntry(null); refresh(); }} />
+        ? <Editor key={entry.id} entry={entry} initialTool={tool} onExit={() => { setEntry(null); refresh(); }} onEnhance={(f) => { setEntry(null); refresh(); setHd(f); }} />
         : <Home recents={recents}
             onPick={(t) => {
               pending.current = t;

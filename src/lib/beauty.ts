@@ -6,20 +6,26 @@ export type Beauty = Record<BeautyKey, number> & { lipColor: string; blushColor:
 export type BeautyKey =
   | 'smooth' | 'even' | 'texture' | 'bright' | 'tone'
   | 'slim' | 'chin' | 'cheek' | 'forehead' | 'eyes' | 'eyeGap' | 'nose' | 'mouth' | 'smile'
-  | 'lip' | 'blush' | 'shadow' | 'brow' | 'light' | 'lift' | 'volume';
+  | 'lip' | 'blush' | 'shadow' | 'brow' | 'light' | 'lift' | 'volume'
+  | 'head' | 'jaw' | 'eyeY' | 'eyeTail' | 'noseLen' | 'philtrum' | 'lipThick' | 'dark' | 'nasolabial' | 'teeth' | 'eyeClear';
 export const BEAUTY0: Beauty = {
   smooth: 0, even: 0, texture: 40, bright: 0, tone: 0, slim: 0, chin: 0, cheek: 0, forehead: 0, eyes: 0, eyeGap: 0, nose: 0, mouth: 0, smile: 0,
   lip: 0, blush: 0, shadow: 0, brow: 0, light: 0, lift: 0, volume: 0, lipColor: '#d2495a', blushColor: '#ff7d86', shadowColor: '#a8664f',
+  head: 0, jaw: 0, eyeY: 0, eyeTail: 0, noseLen: 0, philtrum: 0, lipThick: 0, dark: 0, nasolabial: 0, teeth: 0, eyeClear: 0,
 };
 export const AUTO_BEAUTY: Partial<Beauty> = { smooth: 60, even: 45, texture: 35, bright: 30, slim: 18, eyes: 12, lip: 25, blush: 15 };
 export const BEAUTY_GROUPS: { id: 'skin' | 'face' | 'makeup'; label: string; items: { key: BeautyKey; label: string; min: number }[] }[] = [
-  { id: 'skin', label: '피부', items: [{ key: 'smooth', label: '매끈하게', min: 0 }, { key: 'even', label: '균일하게', min: 0 }, { key: 'texture', label: '피부결', min: 0 }, { key: 'bright', label: '밝게', min: -100 }, { key: 'tone', label: '피부 톤', min: -100 }] },
+  { id: 'skin', label: '피부', items: [{ key: 'smooth', label: '매끈하게', min: 0 }, { key: 'even', label: '균일하게', min: 0 }, { key: 'texture', label: '피부결', min: 0 }, { key: 'bright', label: '밝게', min: -100 }, { key: 'tone', label: '피부 톤', min: -100 },
+    { key: 'dark', label: '다크서클', min: 0 }, { key: 'nasolabial', label: '팔자주름', min: 0 }, { key: 'teeth', label: '치아 미백', min: 0 }, { key: 'eyeClear', label: '눈 선명', min: 0 }] },
   { id: 'face', label: '얼굴', items: [
     { key: 'lift', label: '리프팅', min: 0 }, { key: 'volume', label: '볼륨', min: 0 }, { key: 'slim', label: '갸름하게', min: -100 }, { key: 'chin', label: '턱 길이', min: -100 }, { key: 'cheek', label: '광대', min: -100 }, { key: 'forehead', label: '이마', min: -100 },
-    { key: 'eyes', label: '눈 크기', min: -100 }, { key: 'eyeGap', label: '눈 사이', min: -100 }, { key: 'nose', label: '코 너비', min: -100 }, { key: 'mouth', label: '입 크기', min: -100 }, { key: 'smile', label: '입꼬리', min: -100 }] },
+    { key: 'eyes', label: '눈 크기', min: -100 }, { key: 'eyeGap', label: '눈 사이', min: -100 }, { key: 'nose', label: '코 너비', min: -100 }, { key: 'mouth', label: '입 크기', min: -100 }, { key: 'smile', label: '입꼬리', min: -100 },
+    { key: 'head', label: '머리 크기', min: -100 }, { key: 'jaw', label: 'V라인', min: -100 }, { key: 'eyeY', label: '눈 높이', min: -100 }, { key: 'eyeTail', label: '눈꼬리', min: -100 },
+    { key: 'noseLen', label: '코 길이', min: -100 }, { key: 'philtrum', label: '인중', min: -100 }, { key: 'lipThick', label: '입술 두께', min: -100 }] },
   { id: 'makeup', label: '메이크업', items: [{ key: 'lip', label: '립', min: 0 }, { key: 'blush', label: '블러셔', min: 0 }, { key: 'shadow', label: '섀도', min: 0 }, { key: 'brow', label: '눈썹', min: 0 }, { key: 'light', label: '하이라이터', min: 0 }] },
 ];
-export type Background = { mode: 'none' | 'blur' | 'color' | 'photo' | 'remove'; color: string; amt: number; asset?: string };
+export type Background = { mode: 'none' | 'blur' | 'color' | 'photo' | 'remove' | 'pattern'; color: string; amt: number; asset?: string; pattern?: string };
+export const PATTERNS = [['grad', '그라데이션'], ['dots', '도트'], ['stripe', '줄무늬'], ['check', '체크'], ['heart', '하트']];
 export const BG0: Background = { mode: 'none', color: '#ffffff', amt: 60 };
 
 const LIP_O = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146];
@@ -76,6 +82,13 @@ export function faceWarps(b: Beauty, an: Analysis | null, W: number, H: number):
     scale(mid(129, 358), 0.2, v('nose') * 0.28, 0);
     scale(mid(13, 14), 0.26, v('mouth') * 0.2, v('mouth') * 0.2);
     for (const i of [61, 291]) push(f[i], 0.14, 0, -1, v('smile') * 0.035);
+    scale(f[1], 1.35, v('head') * 0.13, v('head') * 0.13);
+    for (const [i, s] of [[150, 1], [379, -1]]) push(f[i], 0.3, s, -0.3, v('jaw') * 0.06);
+    for (const e of [le, re]) push(e, 0.24, 0, -1, v('eyeY') * 0.03);
+    for (const i of [33, 263]) push(f[i], 0.13, 0, -1, v('eyeTail') * 0.03);
+    push(f[4], 0.22, 0, 1, v('noseLen') * 0.035);
+    push(f[0], 0.18, 0, 1, v('philtrum') * 0.03);
+    scale(mid(13, 14), 0.2, 0, v('lipThick') * 0.28);
   }
   return out;
 }
@@ -157,6 +170,20 @@ function skinMask(an: Analysis): HTMLCanvasElement {
   return c;
 }
 
+/** 치아 미백: 입 안쪽의 밝은 부분만 노란기를 빼고 밝게 */
+function whiten(cv: HTMLCanvasElement, f: Pt[], amt: number, x0: number, y0: number, bw: number, bh: number) {
+  const m = mk(bw, bh), mc = m.getContext('2d')!;
+  mc.translate(-x0, -y0); mc.beginPath(); poly(mc, f, LIP_I, cv.width, cv.height); mc.fill();
+  const ctx = cv.getContext('2d')!, img = ctx.getImageData(x0, y0, bw, bh), d = img.data, a = mc.getImageData(0, 0, bw, bh).data;
+  for (let i = 0; i < d.length; i += 4) {
+    const y = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    const k = (a[i + 3] / 255) * amt * Math.max(0, Math.min(1, (y - 70) / 60)) * (d[i] - d[i + 1] > 55 ? 0 : 1);
+    if (!k) continue;
+    for (let c = 0; c < 3; c++) d[i + c] += (y - d[i + c]) * 0.65 * k + 24 * k;
+  }
+  ctx.putImageData(img, x0, y0);
+}
+
 function makeup(cv: HTMLCanvasElement, an: Analysis, b: Beauty) {
   const ctx = cv.getContext('2d')!, W = cv.width, H = cv.height;
   for (const f of an.faces) {
@@ -186,7 +213,38 @@ function makeup(cv: HTMLCanvasElement, an: Analysis, b: Beauty) {
     // 볼륨: 이마·앞볼·콧대·턱끝·애교살은 밝게, 광대 아래와 콧방울 옆은 살짝 어둡게
     paint(fw * 0.02, 'soft-light', (b.volume / 100) * 0.95, (c) => { blob('#ffffff', [151], 0.2, 0.65)(c); blob('#ffffff', [205, 425], 0.14, 0.8)(c); blob('#ffffff', [6, 197, 5], 0.05, 1.9)(c); blob('#ffffff', [199], 0.1, 0.7)(c); blob('#ffffff', [23, 253], 0.085, 0.4)(c); });
     paint(fw * 0.03, 'soft-light', (b.volume / 100) * 0.75, blob('#3a2418', [132, 361, 209, 429], 0.11, 1.3));
+    paint(fw * 0.025, 'soft-light', b.dark / 100, blob('#ffe0cc', [230, 450], 0.13, 0.55));
+    paint(fw * 0.02, 'screen', (b.dark / 100) * 0.16, blob('#ffd2bc', [230, 450], 0.12, 0.5));
+    paint(fw * 0.02, 'screen', (b.nasolabial / 100) * 0.2, blob('#ffdccb', [206, 426, 92, 322], 0.07, 1.6));
+    if (b.eyeClear) {
+      const l = mk(cv.width, cv.height), lc = l.getContext('2d')!;
+      fill('#000', [EYE_L, EYE_R])(lc); lc.globalCompositeOperation = 'source-in'; lc.drawImage(cv, 0, 0);
+      const k = b.eyeClear / 100;
+      ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = k * 0.85; ctx.drawImage(l, 0, 0);
+      ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = k * 0.12; ctx.drawImage(l, 0, 0); ctx.restore();
+    }
+    if (b.teeth && bw > 0 && bh > 0) whiten(cv, f, b.teeth / 100, x0, y0, bw, bh);
     paint(2, 'soft-light', (b.light / 100) * 0.9, (c) => { blob('#ffffff', [168, 197], 0.07, 1.8)(c); blob('#ffffff', [151], 0.16, 0.7)(c); blob('#ffffff', [50, 280], 0.12, 0.6)(c); });
+  }
+}
+
+function drawPattern(ctx: CanvasRenderingContext2D, W: number, H: number, color: string, kind: string) {
+  ctx.fillStyle = color; ctx.fillRect(0, 0, W, H);
+  const n = parseInt(color.slice(1), 16), dark = ((n >> 16) & 255) * 0.2126 + ((n >> 8) & 255) * 0.7152 + (n & 255) * 0.0722 < 150;
+  const ink = dark ? 'rgba(255,255,255,.4)' : 'rgba(0,0,0,.12)', u = Math.max(W, H) / 18;
+  ctx.fillStyle = ink;
+  if (kind === 'grad') {
+    const g = ctx.createLinearGradient(0, 0, W * 0.3, H);
+    g.addColorStop(0, 'rgba(255,255,255,.75)'); g.addColorStop(0.55, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(0,0,0,.22)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); return;
+  }
+  if (kind === 'stripe') { for (let x = 0; x < W; x += u) ctx.fillRect(x, 0, u / 2, H); return; }
+  if (kind === 'check') { for (let x = 0; x < W; x += u) ctx.fillRect(x, 0, u / 2, H); for (let y = 0; y < H; y += u) ctx.fillRect(0, y, W, u / 2); return; }
+  ctx.font = `${u * 0.6}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let j = 0; j * u < H + u; j++) for (let i = 0; i * u < W + u; i++) {
+    const x = i * u + (j % 2 ? u / 2 : 0), y = j * u;
+    if (kind === 'heart') ctx.fillText('♥', x, y);
+    else { ctx.beginPath(); ctx.arc(x, y, u * 0.17, 0, Math.PI * 2); ctx.fill(); }
   }
 }
 
@@ -196,6 +254,7 @@ function background(img: HTMLCanvasElement, person: HTMLCanvasElement, bg: Backg
   const cut = mk(W, H), cc = cut.getContext('2d')!;
   cc.drawImage(img, 0, 0); cc.globalCompositeOperation = 'destination-in'; cc.drawImage(person, 0, 0, W, H);
   if (bg.mode === 'color') { ctx.fillStyle = bg.color; ctx.fillRect(0, 0, W, H); }
+  else if (bg.mode === 'pattern') drawPattern(ctx, W, H, bg.color, bg.pattern ?? 'grad');
   else if (bg.mode === 'photo') {
     const a = bg.asset ? assets.get(bg.asset) : null;
     if (!a) return img;
