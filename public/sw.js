@@ -1,5 +1,5 @@
 // 네트워크 우선, 실패하면 캐시로 응답 (한 번 열어본 뒤에는 오프라인에서도 동작)
-const CACHE = 'dewy-v3';
+const CACHE = 'dewy-v4';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {

@@ -2,11 +2,12 @@ import { CURVE0, HSL0, SPLIT0, ZERO, type Curve, type Params, type Split } from 
 import { GEO0, type Geo } from './geometry';
 import type { Frame, Layer, Stroke } from './layers';
 import type { Op } from './retouch';
+import type { Match } from './match';
 
 export type EditState = {
   params: Params; geo: Geo; auto: boolean;
   hsl: number[]; curve: Curve; split: Split;
-  filter: { id: string; amt: number } | null; effect: { id: string; amt: number } | null;
+  filter: { id: string; amt: number; match?: Match } | null; effect: { id: string; amt: number } | null;
   ops: Op[]; layers: Layer[]; strokes: Stroke[]; frame: Frame | null;
 };
 export const INIT: EditState = {

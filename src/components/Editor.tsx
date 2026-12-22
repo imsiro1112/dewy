@@ -7,6 +7,7 @@ import { EFFECTS, EFFECT_CATS, FILTERS, FILTER_CATS } from '../lib/looks';
 import { applyOp, findHealOffset, newCache, retouched, sourceMapper, type Op } from '../lib/retouch';
 import { compose, frameLayout, slotRects, COLLAGES, FRAMES, PALETTE, type Assets, type Layer, type Layout, type Stroke } from '../lib/layers';
 import { useFit, useZoom } from '../lib/hooks';
+import { buildMatch, loadMy, storeMy, type MyFilter } from '../lib/match';
 import Icon from './Icon';
 import Slider from './Slider';
 import CropTool from './CropTool';
@@ -42,6 +43,7 @@ function toInput(s: EditState): RenderInput {
   return {
     params: s.params, hsl: s.hsl, curve: s.curve, split: s.split,
     look: FILTERS.find((f) => f.id === s.filter?.id)?.look ?? null, lookAmt: s.filter?.amt ?? 0,
+    match: s.filter?.match ?? null, matchAmt: s.filter?.amt ?? 0,
     fx: EFFECTS.find((f) => f.id === s.effect?.id)?.fx ?? 0, fxAmt: s.effect?.amt ?? 0,
   };
 }
@@ -75,6 +77,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   const [textEdit, setTextEdit] = useState<{ id?: string; value: string } | null>(null);
   const [thumbs, setThumbs] = useState<Record<string, Record<string, string>>>({});
   const [assetsVer, setAssetsVer] = useState(0);
+  const [my, setMy] = useState<MyFilter[]>(loadMy);
   const [favs, setFavs] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('dewy-fav') ?? '[]'); } catch { return []; } });
   const [, bump] = useState(0);
 
@@ -89,6 +92,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   const photoInput = useRef<HTMLInputElement>(null);
   const cellInput = useRef<HTMLInputElement>(null);
   const cellPick = useRef(1);
+  const refInput = useRef<HTMLInputElement>(null);
   const rend = useRef<Renderer | null>(null);
   const cache = useRef(newCache());
   const assets = useRef<Assets>(new Map());
@@ -157,7 +161,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   /* ── 필터·이펙트·템플릿 미리보기 썸네일 ── */
   useEffect(() => {
     if (!img || cropping || !['filter', 'effect', 'frame'].includes(tab)) return;
-    const key = JSON.stringify(st.geo) + effOps.length;
+    const key = JSON.stringify(st.geo) + effOps.length + (tab === 'filter' ? my.map((f) => f.id).join() : '');
     if (thumbKey.current[tab] === key) return;
     thumbKey.current[tab] = key;
     const src = source()!, small = bake(src.s, src.w, src.h, st.geo, 150), out: Record<string, string> = {};
@@ -166,6 +170,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
       tr = new Renderer(document.createElement('canvas'), true); tr.setSource(small);
       const snap = () => tr!.canvas.toDataURL('image/jpeg', 0.72);
       if (tab === 'filter') for (const f of FILTERS) { tr.render({ ...NEUTRAL, look: f.look, lookAmt: 100 }); out[f.id] = snap(); }
+      if (tab === 'filter') for (const f of my) { tr.render({ ...NEUTRAL, match: f.match, matchAmt: 100 }); out[f.id] = snap(); }
       else if (tab === 'effect') for (const f of EFFECTS) { tr.render({ ...NEUTRAL, fx: f.fx, fxAmt: 100 }); out[f.id] = snap(); }
       else {
         tr.render(NEUTRAL);
@@ -174,7 +179,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
       }
       setThumbs((p) => ({ ...p, [tab]: out }));
     } catch { /* 썸네일 없이도 동작 */ } finally { tr?.dispose(); }
-  }, [tab, img, cropping, st.geo, effOps]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, img, cropping, st.geo, effOps, my]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── 홈 바로가기로 들어온 경우 ── */
   useEffect(() => {
@@ -303,6 +308,26 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
     setFavs(next);
     try { localStorage.setItem('dewy-fav', JSON.stringify(next)); } catch { /* 저장 불가 시 이번 실행에서만 유지 */ }
   };
+  const followColor = async (f?: File) => {
+    const src = source(); if (!f || !src) return;
+    try {
+      const ref = await loadImage(f);
+      const small = bake(src.s, src.w, src.h, stRef.current.geo, 256);
+      const match = buildMatch(ref, small, small.width, small.height);
+      URL.revokeObjectURL(ref.src);
+      const n = my.reduce((m, x) => Math.max(m, Number(x.name.replace(/\D/g, '')) || 0), 0) + 1;
+      const item: MyFilter = { id: `my-${uid()}`, name: `내 색감 ${n}`, match };
+      const next = [item, ...my].slice(0, 20);
+      setMy(next); storeMy(next);
+      commit({ ...stRef.current, filter: { id: item.id, amt: 100, match } });
+      say('색감을 적용하고 내 필터에 저장했어요');
+    } catch { say('사진을 열 수 없습니다'); }
+  };
+  const removeMy = (id: string) => {
+    const next = my.filter((f) => f.id !== id);
+    setMy(next); storeMy(next);
+    commit({ ...stRef.current, filter: null });
+  };
   const addDate = () => {
     const d = new Date(), p = (n: number) => String(n).padStart(2, '0');
     const layer: Layer = { id: uid(), kind: 'text', x: 0.74, y: 0.93, rot: 0, size: 0.045, text: `'${String(d.getFullYear()).slice(2)} ${p(d.getMonth() + 1)} ${p(d.getDate())}`, color: '#ff9f1c', font: 3, bold: true };
@@ -373,7 +398,8 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   const pickTab = (t: Tab) => { setTab(t); setSub(null); setSel(null); };
   const pickPreset = (kind: 'filter' | 'effect') => (id: string | null) => {
     const prev = stRef.current[kind];
-    commit({ ...stRef.current, [kind]: id ? { id, amt: prev?.id === id ? prev.amt : kind === 'filter' ? 80 : 70 } : null });
+    const match = kind === 'filter' ? my.find((f) => f.id === id)?.match : undefined;
+    commit({ ...stRef.current, [kind]: id ? { id, amt: prev?.id === id ? prev.amt : match ? 100 : kind === 'filter' ? 80 : 70, ...(match && { match }) } : null });
   };
   const subDot = { hsl: st.hsl.some((v) => v !== 0), curve: !same({ ...INIT, curve: st.curve }, INIT), split: st.split.sa > 0 || st.split.ha > 0 };
   const rd = brush ? brushRadius(brush) : 0;
@@ -382,6 +408,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
     <div className="editor">
       <input ref={photoInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; addPhoto(f); }} />
       <input ref={cellInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; fillCell(f); }} />
+      <input ref={refInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; followColor(f); }} />
       <header className="topbar">
         {brush ? <span className="mode-title">{BRUSH_TITLE[brush.mode]}</span> : <>
           <button onClick={exit} aria-label="뒤로"><Icon name="back" /></button>
@@ -462,12 +489,16 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
             {(tab === 'filter' || tab === 'effect') && <>
               <div className="slider-slot">
                 {st[tab] ? <>
-                  <button className={favs.includes(`${tab}:${st[tab]!.id}`) ? 'fav on' : 'fav'} aria-label="즐겨찾기" onClick={() => toggleFav(`${tab}:${st[tab]!.id}`)}><Icon name="star" size={22} /></button>
+                  {tab === 'filter' && st.filter?.match
+                    ? <button className="fav" aria-label="내 필터 삭제" onClick={() => removeMy(st.filter!.id)}><Icon name="trash" size={22} /></button>
+                    : <button className={favs.includes(`${tab}:${st[tab]!.id}`) ? 'fav on' : 'fav'} aria-label="즐겨찾기" onClick={() => toggleFav(`${tab}:${st[tab]!.id}`)}><Icon name="star" size={22} /></button>}
                   <Slider label="강도" value={st[tab]!.amt} min={0} max={100} onChange={(v) => live({ [tab]: { ...stRef.current[tab]!, amt: v } })} onCommit={() => commit()} />
                 </>
                   : <p className="hint">{tab === 'filter' ? '필터를 선택하세요' : '이펙트를 선택하세요'}</p>}
               </div>
-              <ThumbRow key={tab} items={tab === 'filter' ? FILTERS : EFFECTS} cats={tab === 'filter' ? FILTER_CATS : EFFECT_CATS} thumbs={thumbs[tab] ?? {}} value={st[tab]?.id ?? null} onPick={pickPreset(tab)}
+              <ThumbRow key={tab} items={tab === 'filter' ? [...my.map((f) => ({ id: f.id, name: f.name, cat: '내 필터' })), ...FILTERS] : EFFECTS}
+                cats={tab === 'filter' ? (my.length ? ['내 필터', ...FILTER_CATS] : FILTER_CATS) : EFFECT_CATS}
+                onFollow={tab === 'filter' ? () => refInput.current?.click() : undefined} thumbs={thumbs[tab] ?? {}} value={st[tab]?.id ?? null} onPick={pickPreset(tab)}
                 favs={favs.filter((f) => f.startsWith(`${tab}:`)).map((f) => f.slice(tab.length + 1))} />
             </>}
             {tab === 'adjust' && !sub && (

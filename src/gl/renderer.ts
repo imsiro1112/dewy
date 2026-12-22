@@ -14,7 +14,9 @@ export const LINE = [0, 0.25, 0.5, 0.75, 1];
 export const CURVE0: Curve = { m: LINE, r: LINE, g: LINE, b: LINE };
 export const SPLIT0: Split = { sh: 220, sa: 0, hh: 40, ha: 0 };
 export const HSL0: number[] = new Array(24).fill(0);
+import { matchAt, type Match } from '../lib/match';
 export type RenderInput = {
+  match?: Match | null; matchAmt?: number;
   params: Params; hsl: number[]; curve: Curve; split: Split;
   look: Look | null; lookAmt: number; fx: number; fxAmt: number;
 };
@@ -247,16 +249,17 @@ export class Renderer {
     this.ready = true;
   }
 
-  private setLut(c: Curve) {
-    const key = JSON.stringify(c);
+  private setLut(c: Curve, m: Match | null, amt: number) {
+    const key = JSON.stringify([c, m, amt]);
     if (key === this.lutKey) return;
     this.lutKey = key;
     const d = new Uint8Array(256 * 4);
+    const through = (t: number[] | undefined, v: number) => (t ? v + (matchAt(t, v) - v) * amt : v);
     for (let i = 0; i < 256; i++) {
       const x = i / 255;
-      d[i * 4] = Math.round(curveAt(c.m, curveAt(c.r, x)) * 255);
-      d[i * 4 + 1] = Math.round(curveAt(c.m, curveAt(c.g, x)) * 255);
-      d[i * 4 + 2] = Math.round(curveAt(c.m, curveAt(c.b, x)) * 255);
+      d[i * 4] = Math.round(through(m?.r, curveAt(c.m, curveAt(c.r, x))) * 255);
+      d[i * 4 + 1] = Math.round(through(m?.g, curveAt(c.m, curveAt(c.g, x))) * 255);
+      d[i * 4 + 2] = Math.round(through(m?.b, curveAt(c.m, curveAt(c.b, x))) * 255);
       d[i * 4 + 3] = 255;
     }
     const gl = this.gl;
@@ -270,7 +273,8 @@ export class Renderer {
     const fxBlur = [1, 2, 3, 9, 10].includes(inp.fx) && inp.fxAmt > 0;
     const need = Math.max(p.blur, p.clarity !== 0 ? 45 : 0, fxBlur ? ([9, 10].includes(inp.fx) ? 70 : 50) : 0);
     gl.activeTexture(gl.TEXTURE2);
-    this.setLut(inp.curve);
+    const mAmt = (inp.matchAmt ?? 0) / 100;
+    this.setLut(inp.curve, inp.match ?? null, mAmt);
     gl.activeTexture(gl.TEXTURE0);
     if (need > 0) {
       gl.useProgram(this.blurP.p);
@@ -300,6 +304,7 @@ export class Renderer {
     gl.uniform2f(m.u.texel, o / w, o / h);
     gl.uniform2f(m.u.grainRes, (1400 * w) / long, (1400 * h) / long);
     for (const k of PARAM_KEYS) gl.uniform1f(m.u[k], p[k] / 100);
+    if (inp.match) gl.uniform1f(m.u.saturation, p.saturation / 100 + inp.match.sat * mAmt);
     gl.uniform3fv(m.u['hsl[0]'], new Float32Array(inp.hsl.map((v) => v / 100)));
     gl.uniform2fv(m.u['hb[0]'], new Float32Array(BANDS));
     gl.uniform1f(m.u.hslOn, inp.hsl.some((v) => v !== 0) ? 1 : 0);

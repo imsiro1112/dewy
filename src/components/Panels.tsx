@@ -6,7 +6,8 @@ import Icon from './Icon';
 import Slider from './Slider';
 
 /* 필터·이펙트·템플릿 공용: 미리보기 썸네일 줄 */
-export function ThumbRow({ items: all, cats, thumbs, value, onPick, favs = [] }: {
+export function ThumbRow({ items: all, cats, thumbs, value, onPick, favs = [], onFollow }: {
+  onFollow?: () => void;
   favs?: string[];
   items: Preset[]; cats?: string[]; thumbs: Record<string, string>; value: string | null; onPick: (id: string | null) => void;
 }) {
@@ -23,6 +24,7 @@ export function ThumbRow({ items: all, cats, thumbs, value, onPick, favs = [] }:
       {cats && <div className="cats">{cats.map((c) => <button key={c} className={c === cat ? 'on' : ''} onClick={() => jump(c)}>{c}</button>)}</div>}
       <div className="thumbs" ref={row}>
         <button className={value === null ? 'thumb none on' : 'thumb none'} onClick={() => onPick(null)}><Icon name="none" size={30} /><span>없음</span></button>
+        {onFollow && <button className="thumb none" onClick={onFollow}><Icon name="addphoto" size={30} /><span>따라하기</span></button>}
         {items.map((it) => (
           <button key={it.id} data-cat={it.cat} className={it.id === value ? 'thumb on' : 'thumb'} onClick={() => onPick(it.id)}>
             {thumbs[it.id] ? <img src={thumbs[it.id]} alt="" /> : <i />}<span>{favs.includes(it.id) ? '★ ' : ''}{it.name}</span>
