@@ -1,7 +1,8 @@
 import { oriented, type Geo } from './geometry';
+import { inpaint } from './inpaint';
 
 /** 원본 사진 위에 직접 적용하는 편집. 좌표는 원본 기준 0~1, r은 긴 변 기준 */
-export type Op = { t: 'mosaic' | 'blur' | 'clone'; pts: number[]; r: number; dx?: number; dy?: number };
+export type Op = { t: 'mosaic' | 'blur' | 'clone' | 'erase' | 'smooth' | 'wrinkle' | 'bright'; pts: number[]; r: number; dx?: number; dy?: number };
 
 function strokePath(ctx: CanvasRenderingContext2D, pts: number[], w: number, h: number, ox: number, oy: number) {
   ctx.beginPath();
@@ -22,9 +23,21 @@ export function applyOp(cv: HTMLCanvasElement, op: Op) {
   if (bw <= 0 || bh <= 0) return;
   const mk = () => { const c = document.createElement('canvas'); c.width = bw; c.height = bh; return c; };
 
+  if (op.t === 'erase') { erase(cv, op, r, x0, y0, x1, y1); return; }
   // 1) 덮을 내용
   const content = mk(), cc = content.getContext('2d')!;
-  if (op.t === 'clone') {
+  if (op.t === 'smooth' || op.t === 'wrinkle') {
+    // 흐린 판을 반투명하게 덮어 결을 일부 남긴다
+    const cell = Math.max(2, r * (op.t === 'wrinkle' ? 0.45 : 0.25));
+    const small = document.createElement('canvas'); small.width = Math.max(1, Math.round(bw / cell)); small.height = Math.max(1, Math.round(bh / cell));
+    const sc = small.getContext('2d')!; sc.imageSmoothingQuality = 'high';
+    sc.drawImage(cv, bx, by, bw, bh, 0, 0, small.width, small.height);
+    cc.imageSmoothingQuality = 'high'; cc.drawImage(cv, bx, by, bw, bh, 0, 0, bw, bh);
+    cc.globalAlpha = op.t === 'wrinkle' ? 0.85 : 0.65; cc.drawImage(small, 0, 0, small.width, small.height, 0, 0, bw, bh); cc.globalAlpha = 1;
+  } else if (op.t === 'bright') {
+    cc.drawImage(cv, bx, by, bw, bh, 0, 0, bw, bh);
+    cc.globalCompositeOperation = 'screen'; cc.fillStyle = 'rgb(46,42,40)'; cc.fillRect(0, 0, bw, bh); cc.globalCompositeOperation = 'source-over';
+  } else if (op.t === 'clone') {
     cc.drawImage(cv, bx + (op.dx ?? 0) * W, by + (op.dy ?? 0) * H, bw, bh, 0, 0, bw, bh);
   } else {
     const cell = op.t === 'mosaic' ? Math.max(4, Math.max(W, H) / 70) : Math.max(3, Math.max(W, H) / 90);
@@ -39,7 +52,7 @@ export function applyOp(cv: HTMLCanvasElement, op: Op) {
   // 2) 붓 자국 모양의 마스크 (가장자리를 부드럽게)
   const mask = mk(), mc = mask.getContext('2d')!;
   mc.lineCap = 'round'; mc.lineJoin = 'round'; mc.strokeStyle = '#000';
-  const feather = op.t === 'clone' ? 0.5 : op.t === 'blur' ? 0.3 : 0.08, steps = op.t === 'mosaic' ? 2 : 8;
+  const feather = op.t === 'mosaic' ? 0.08 : op.t === 'blur' ? 0.3 : 0.5, steps = op.t === 'mosaic' ? 2 : 8;
   for (let i = 0; i < steps; i++) {
     mc.globalAlpha = 1 / (steps - i);
     mc.lineWidth = 2 * r * (1 - (feather * i) / steps);
@@ -48,6 +61,29 @@ export function applyOp(cv: HTMLCanvasElement, op: Op) {
   cc.globalCompositeOperation = 'destination-in';
   cc.drawImage(mask, 0, 0);
   cv.getContext('2d')!.drawImage(content, bx, by);
+}
+
+/** 지우개: 칠한 주변을 작게 잘라 채운 뒤, 칠한 자리에만 되돌려 붙인다 */
+function erase(cv: HTMLCanvasElement, op: Op, r: number, x0: number, y0: number, x1: number, y1: number) {
+  const pad = Math.max(r * 3, Math.max(x1 - x0, y1 - y0) * 0.6, 24);
+  const bx = Math.max(0, Math.floor(x0 - pad)), by = Math.max(0, Math.floor(y0 - pad));
+  const bw = Math.min(cv.width, Math.ceil(x1 + pad)) - bx, bh = Math.min(cv.height, Math.ceil(y1 + pad)) - by;
+  const k = Math.min(1, 300 / Math.max(bw, bh)), w = Math.max(16, Math.round(bw * k)), h = Math.max(16, Math.round(bh * k));
+  const mk = (cw: number, ch: number) => { const c = document.createElement('canvas'); c.width = cw; c.height = ch; return c; };
+  const paint = (ctx: CanvasRenderingContext2D, grow: number) => {
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2 * r * grow;
+    strokePath(ctx, op.pts, cv.width, cv.height, bx, by); ctx.stroke();
+  };
+  const small = mk(w, h), sc = small.getContext('2d')!; sc.drawImage(cv, bx, by, bw, bh, 0, 0, w, h);
+  const mask = mk(w, h), mc = mask.getContext('2d')!; mc.scale(w / bw, h / bh); paint(mc, 1.08);
+  const data = sc.getImageData(0, 0, w, h), m = mc.getImageData(0, 0, w, h).data;
+  inpaint(data.data, Uint8Array.from({ length: w * h }, (_, i) => (m[i * 4 + 3] > 40 ? 1 : 0)), w, h);
+  sc.putImageData(data, 0, 0);
+  const full = mk(bw, bh), fc = full.getContext('2d')!; fc.imageSmoothingQuality = 'high'; fc.drawImage(small, 0, 0, bw, bh);
+  const soft = mk(bw, bh), so = soft.getContext('2d')!;
+  for (let i = 0; i < 4; i++) { so.globalAlpha = 1 / (4 - i); paint(so, 1.06 - i * 0.03); }
+  fc.globalCompositeOperation = 'destination-in'; fc.drawImage(soft, 0, 0);
+  cv.getContext('2d')!.drawImage(full, bx, by);
 }
 
 /** 화면에 보이는 사진 좌표(0~1) → 원본 좌표(0~1) 변환기 */

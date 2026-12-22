@@ -32,8 +32,7 @@ export function bake(
   cv.width = Math.max(1, Math.round(cw * k)); cv.height = Math.max(1, Math.round(ch * k));
   const ctx = cv.getContext('2d')!;
   ctx.imageSmoothingQuality = 'high';
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
-  const th = (geo.angle * Math.PI) / 180, a = Math.abs(th);
+    const th = (geo.angle * Math.PI) / 180, a = Math.abs(th);
   const cover = Math.cos(a) + Math.max(W / H, H / W) * Math.sin(a);
   ctx.scale(cv.width / cw, cv.height / ch);
   ctx.translate(-c.x * W, -c.y * H);

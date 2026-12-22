@@ -146,7 +146,7 @@ void main(){
   }
   c *= 1.0 - vignette*smoothstep(0.3,1.0,dc*1.4142)*0.75;
   c += (hash(floor(uv*grainRes)) - 0.5) * g2 * 0.28;
-  gl_FragColor = vec4(clamp(c,0.0,1.0),1.0);
+  gl_FragColor = vec4(clamp(c,0.0,1.0), texture2D(src,uv).a);
 }`;
 
 /** 5개 점을 부드럽게 잇는 곡선 값 */
@@ -182,7 +182,7 @@ export class Renderer {
   ready = false;
 
   constructor(public canvas: HTMLCanvasElement, preserve = false) {
-    const gl = canvas.getContext('webgl', { preserveDrawingBuffer: preserve, alpha: false, antialias: false, premultipliedAlpha: false });
+    const gl = canvas.getContext('webgl', { preserveDrawingBuffer: preserve, alpha: true, antialias: false, premultipliedAlpha: false });
     if (!gl) throw new Error('WebGL을 사용할 수 없습니다');
     this.gl = gl;
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
@@ -232,7 +232,7 @@ export class Renderer {
     if (this.srcTex) gl.deleteTexture(this.srcTex);
     this.srcTex = this.tex();
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, src);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     for (const f of this.fbo) { gl.deleteFramebuffer(f.fb); gl.deleteTexture(f.tex); }
     const k = Math.min(1, 1024 / Math.max(src.width, src.height));
