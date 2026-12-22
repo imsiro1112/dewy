@@ -2,7 +2,7 @@ import { oriented, type Geo } from './geometry';
 import { inpaint } from './inpaint';
 
 /** 원본 사진 위에 직접 적용하는 편집. 좌표는 원본 기준 0~1, r은 긴 변 기준 */
-export type Op = { t: 'mosaic' | 'blur' | 'clone' | 'erase' | 'smooth' | 'wrinkle' | 'bright' | 'local'; pts: number[]; r: number; dx?: number; dy?: number; strokes?: { pts: number[]; r: number }[]; adj?: Adj };
+export type Op = { t: 'mosaic' | 'blur' | 'clone' | 'erase' | 'smooth' | 'wrinkle' | 'bright' | 'local'; pts: number[]; r: number; dx?: number; dy?: number; strokes?: { pts: number[]; r: number }[]; adj?: Adj; auto?: boolean };
 /** 부분 조정 값 (-100~100) */
 export type Adj = { bright: number; contrast: number; sat: number; temp: number };
 

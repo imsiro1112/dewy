@@ -27,11 +27,17 @@ export default function Enhance({ file, onEdit, onExit }: Props) {
         setBefore(img);
         if (!quality) return;
         await new Promise((r) => setTimeout(r, 80));
-        const blob = await enhance(img, quality, setProgress, stop.signal);
+        let blob: Blob;
+        try { blob = await enhance(img, quality, setProgress, stop.signal); }
+        catch (e) {
+          if (stop.signal.aborted) throw e;
+          console.warn(e); setProgress(0); // 메모리가 부족하면 더 작게 한 번 더 시도
+          blob = await enhance(img, quality, setProgress, stop.signal, 1024);
+        }
         const res = await loadImage(blob); outUrl = res.src;
         if (!stop.signal.aborted) setAfter({ blob, url: outUrl, w: res.naturalWidth, h: res.naturalHeight });
       } catch (e) {
-        if (!stop.signal.aborted) { console.warn(e); setError('화질 개선에 실패했습니다. 사진이 너무 크거나 인터넷 연결이 필요할 수 있습니다'); }
+        if (!stop.signal.aborted) { console.warn(e); setError(`화질 개선에 실패했습니다. 인터넷 연결을 확인해 주세요\n(${String((e as Error)?.message ?? e).slice(0, 140)})`); }
       }
     })();
     return () => { stop.abort(); if (srcUrl) URL.revokeObjectURL(srcUrl); if (outUrl) URL.revokeObjectURL(outUrl); };
@@ -64,7 +70,7 @@ export default function Enhance({ file, onEdit, onExit }: Props) {
           </div>
         )}
         {quality && !after && !error && <div className="working"><div className="spinner" /><p>{progress ? `${Math.round(progress * 100)}%` : '모델 준비 중…'}</p></div>}
-        {error && <div className="working"><p>{error}</p></div>}
+        {error && <div className="working"><p style={{ whiteSpace: 'pre-line', padding: '0 20px' }}>{error}</p></div>}
       </div>
       <div className="panel enhance-panel">
         {after ? <>

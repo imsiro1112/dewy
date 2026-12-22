@@ -17,11 +17,11 @@ const COLORS: Partial<Record<BeautyKey, { field: 'lipColor' | 'blushColor' | 'sh
 type Props = {
   beauty: Beauty; stretch: Stretch; dirty: boolean;
   onBeauty: (p: Partial<Beauty>, done?: boolean) => void; onStretch: (s: Stretch, done?: boolean) => void;
-  onCommit: () => void; onAuto: () => void; onReset: () => void; onBrush: (k: BrushKind) => void;
+  onCommit: () => void; onAuto: () => void; onOneTouch: () => void; onSpots: () => void; onReset: () => void; onBrush: (k: BrushKind) => void;
   onGroup: (g: Group) => void;
 };
 
-export function BeautyPanel({ beauty, stretch, dirty, onBeauty, onStretch, onCommit, onAuto, onReset, onBrush, onGroup }: Props) {
+export function BeautyPanel({ beauty, stretch, dirty, onBeauty, onStretch, onCommit, onAuto, onOneTouch, onSpots, onReset, onBrush, onGroup }: Props) {
   const [group, setGroup] = useState<Group>('skin');
   const [sel, setSel] = useState<BeautyKey | 'legs'>('smooth');
   const g = BEAUTY_GROUPS.find((x) => x.id === group);
@@ -48,6 +48,11 @@ export function BeautyPanel({ beauty, stretch, dirty, onBeauty, onStretch, onCom
         </div>}
       </div>
       <div className="tools">
+        {group === 'skin' && <>
+          <button className="tool one" onClick={onOneTouch}><Icon name="auto" /><span>원터치</span></button>
+          <button className="tool" onClick={onSpots}><Icon name="heal" /><span>잡티 자동</span></button>
+          <i className="sep" />
+        </>}
         {g?.items.map((i) => (
           <button key={i.key} className={i.key === sel ? 'tool on' : 'tool'} onClick={() => setSel(i.key)}>
             <b className="ring">{i.label.slice(0, 1)}</b><span>{i.label}</span>{beauty[i.key] !== (i.key === 'texture' ? 40 : 0) && <em />}

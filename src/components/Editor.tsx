@@ -15,6 +15,7 @@ import LayerBox, { hitLayer } from './LayerBox';
 import SaveSheet from './SaveSheet';
 import LightPanel from './LightPanel';
 import { loadImage, renderFile, toInput } from '../lib/export';
+import { findBlemishes } from '../lib/blemish';
 import { personStrokes } from '../lib/people';
 import { BeautyPanel, BgPanel, type BrushKind } from './BeautyPanels';
 import { AUTO_BEAUTY, BEAUTY0, faceWarps, beautify, beautyActive, needsAnalysis, type Background, type Beauty } from '../lib/beauty';
@@ -247,6 +248,26 @@ export default function Editor({ entry, initialTool, onExit, onEnhance }: Props)
     if (s.auto) { commit({ ...s, auto: false, params: autoPrev.current }); return; }
     autoPrev.current = s.params;
     commit({ ...s, auto: true, params: { ...s.params, ...autoParams(bake(src.s, src.w, src.h, s.geo, 256)) } });
+  };
+
+  /** 잡티 자동 제거. skin=true면 피부 보정 값까지 한 번에 (얼굴 모양은 바꾸지 않는다) */
+  const oneTouch = async (skin: boolean) => {
+    const a = await ensureAnalysis(); if (!a || !img) return;
+    if (!a.faces.length) { say('얼굴을 찾지 못했습니다'); return; }
+    setBusy(skin ? '원터치 보정 중…' : '잡티를 찾는 중…');
+    await new Promise((r) => setTimeout(r, 60));
+    try {
+      const s = stRef.current, base = s.ops.filter((o) => !o.auto);
+      const cv = retouched(img, base, newCache(), 2000);
+      const ops: Op[] = findBlemishes(cv, a).map((p) => {
+        const [dx, dy] = findHealOffset(cv, [p.x, p.y], p.r);
+        return { t: 'clone', pts: [p.x, p.y], r: p.r, dx, dy, auto: true };
+      });
+      free(cv);
+      const beauty = skin ? { ...s.beauty, smooth: 55, even: 55, texture: 40, bright: 22, dark: 45, nasolabial: 35, teeth: 30, eyeClear: 30 } : s.beauty;
+      commit({ ...s, beauty, ops: [...base, ...ops] });
+      say(ops.length ? `잡티 ${ops.length}곳을 지웠어요${skin ? ' · 피부 보정 적용' : ''}` : skin ? '피부 보정을 적용했어요' : '눈에 띄는 잡티를 찾지 못했어요');
+    } finally { setBusy(''); }
   };
 
   /* ── 브러시 도구 (모자이크·복제·잡티·그리기) ── */
@@ -535,7 +556,7 @@ export default function Editor({ entry, initialTool, onExit, onEnhance }: Props)
       <Icon name={t.icon} /><span>{t.label}</span>{pinEdit ? pins.includes(t.id) && <b className="pin">★</b> : t.dot && <em />}
     </button>
   );
-  const beautyDirty = !same({ ...INIT, beauty: st.beauty, warps: st.warps, stretch: st.stretch }, INIT);
+  const beautyDirty = !same({ ...INIT, beauty: st.beauty, warps: st.warps, stretch: st.stretch }, INIT) || st.ops.some((o) => o.auto);
   const pickPreset = (kind: 'filter' | 'effect') => (id: string | null) => {
     const prev = stRef.current[kind];
     const match = kind === 'filter' ? my.find((f) => f.id === id)?.match : undefined;
@@ -657,7 +678,8 @@ export default function Editor({ entry, initialTool, onExit, onEnhance }: Props)
 
             {tab === 'beauty' && <BeautyPanel beauty={st.beauty} stretch={st.stretch} dirty={beautyDirty} onBeauty={setBeauty} onStretch={setStretch} onCommit={() => commit()}
               onAuto={async () => { await needFace(); commit({ ...stRef.current, beauty: { ...stRef.current.beauty, ...AUTO_BEAUTY } }); }}
-              onReset={() => commit({ ...st, beauty: BEAUTY0, warps: [], stretch: null })} onBrush={startBrush}
+              onReset={() => commit({ ...st, beauty: BEAUTY0, warps: [], stretch: null, ops: st.ops.filter((o) => !o.auto) })}
+              onOneTouch={() => oneTouch(true)} onSpots={() => oneTouch(false)} onBrush={startBrush}
               onGroup={(g) => { if (g === 'face' || g === 'makeup') needFace(); }} />}
             {tab === 'bg' && <BgPanel bg={st.bg} onChange={setBg} onCommit={() => commit()} onPhoto={() => bgInput.current?.click()}
               ratio={st.frame?.id.startsWith('fit') ? st.frame.id : null} picking={picking} onEyedrop={() => { setPicking(!picking); if (!picking) say('사진에서 원하는 색을 탭하세요'); }}

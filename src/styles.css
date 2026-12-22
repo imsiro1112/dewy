@@ -211,3 +211,5 @@ button:disabled { opacity: .3; cursor: default; }
 .chip-label { flex: none; align-self: center; font-size: 13px; opacity: .7; }
 .hd-tab { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 16px 20px 24px; text-align: center; }
 .bg-panel { max-height: 30vh; overflow-y: auto; }
+.tool.one { color: var(--accent); font-weight: 700; }
+.update { width: 100%; margin-top: 8px; padding: 12px; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 600; }
