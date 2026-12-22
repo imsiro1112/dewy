@@ -4,16 +4,16 @@ import type { Assets } from './layers';
 
 export type Beauty = Record<BeautyKey, number> & { lipColor: string; blushColor: string; shadowColor: string };
 export type BeautyKey =
-  | 'smooth' | 'texture' | 'bright' | 'tone'
+  | 'smooth' | 'even' | 'texture' | 'bright' | 'tone'
   | 'slim' | 'chin' | 'cheek' | 'forehead' | 'eyes' | 'eyeGap' | 'nose' | 'mouth' | 'smile'
   | 'lip' | 'blush' | 'shadow' | 'brow' | 'light' | 'lift' | 'volume';
 export const BEAUTY0: Beauty = {
-  smooth: 0, texture: 40, bright: 0, tone: 0, slim: 0, chin: 0, cheek: 0, forehead: 0, eyes: 0, eyeGap: 0, nose: 0, mouth: 0, smile: 0,
+  smooth: 0, even: 0, texture: 40, bright: 0, tone: 0, slim: 0, chin: 0, cheek: 0, forehead: 0, eyes: 0, eyeGap: 0, nose: 0, mouth: 0, smile: 0,
   lip: 0, blush: 0, shadow: 0, brow: 0, light: 0, lift: 0, volume: 0, lipColor: '#d2495a', blushColor: '#ff7d86', shadowColor: '#a8664f',
 };
-export const AUTO_BEAUTY: Partial<Beauty> = { smooth: 45, texture: 45, bright: 15, slim: 18, eyes: 12, lip: 25, blush: 15 };
+export const AUTO_BEAUTY: Partial<Beauty> = { smooth: 60, even: 45, texture: 35, bright: 30, slim: 18, eyes: 12, lip: 25, blush: 15 };
 export const BEAUTY_GROUPS: { id: 'skin' | 'face' | 'makeup'; label: string; items: { key: BeautyKey; label: string; min: number }[] }[] = [
-  { id: 'skin', label: '피부', items: [{ key: 'smooth', label: '매끈하게', min: 0 }, { key: 'texture', label: '피부결', min: 0 }, { key: 'bright', label: '밝게', min: -100 }, { key: 'tone', label: '피부 톤', min: -100 }] },
+  { id: 'skin', label: '피부', items: [{ key: 'smooth', label: '매끈하게', min: 0 }, { key: 'even', label: '균일하게', min: 0 }, { key: 'texture', label: '피부결', min: 0 }, { key: 'bright', label: '밝게', min: -100 }, { key: 'tone', label: '피부 톤', min: -100 }] },
   { id: 'face', label: '얼굴', items: [
     { key: 'lift', label: '리프팅', min: 0 }, { key: 'volume', label: '볼륨', min: 0 }, { key: 'slim', label: '갸름하게', min: -100 }, { key: 'chin', label: '턱 길이', min: -100 }, { key: 'cheek', label: '광대', min: -100 }, { key: 'forehead', label: '이마', min: -100 },
     { key: 'eyes', label: '눈 크기', min: -100 }, { key: 'eyeGap', label: '눈 사이', min: -100 }, { key: 'nose', label: '코 너비', min: -100 }, { key: 'mouth', label: '입 크기', min: -100 }, { key: 'smile', label: '입꼬리', min: -100 }] },
@@ -81,7 +81,7 @@ export function faceWarps(b: Beauty, an: Analysis | null, W: number, H: number):
 }
 
 const SKIN_FS = `precision highp float; uniform sampler2D img; uniform sampler2D mask; uniform vec2 step_;
-uniform float smooth_, keep, bright, tone; varying vec2 uv;
+uniform float smooth_, even_, keep, bright, tone; varying vec2 uv;
 void main(){
   vec4 o = texture2D(img,uv); float m = texture2D(mask,uv).a; vec3 c = o.rgb;
   if (m > 0.003) {
@@ -93,8 +93,25 @@ void main(){
       sum += s*w; ws += w;
     }
     vec3 bl = sum/ws;
-    c = mix(c, bl + (o.rgb - bl)*keep*0.6, m*smooth_);
-    c = mix(c, 1.0-(1.0-c)*(1.0-c*0.35-0.04), m*max(bright,0.0));
+    c = mix(c, bl + (o.rgb - bl)*keep*0.45, m*smooth_);
+    if (even_ > 0.0) {
+      // 넓은 범위의 피부 평균색에 맞춰 붉은기와 얼룩을 고르게 한다
+      vec3 avg = bl; float wa = 1.0;
+      for (int i = 0; i < 24; i++) {
+        float fi = float(i), a = fi*2.39996, r = sqrt((fi+1.0)/24.0);
+        vec2 p = uv + vec2(cos(a),sin(a))*r*step_*4.0;
+        vec3 s = texture2D(img, p).rgb; vec3 d = s - bl;
+        float w = texture2D(mask, p).a * exp(-dot(d,d)*7.0);
+        avg += s*w; wa += w;
+      }
+      avg /= wa;
+      vec3 lw = vec3(0.2126,0.7152,0.0722);
+      float y = dot(c,lw), ay = dot(avg,lw);
+      vec3 chroma = mix(c - y, avg - ay, even_*0.85*m);
+      y += (ay - dot(bl,lw))*0.55*even_*m;
+      c = y + chroma;
+    }
+    c = mix(c, 1.0-(1.0-c)*(1.0-c*0.5-0.05), m*max(bright,0.0));
     c *= 1.0 + min(bright,0.0)*0.22*m;
     c.r *= 1.0 + tone*0.07*m; c.b *= 1.0 - tone*0.09*m;
   }
@@ -119,7 +136,7 @@ function skinPass(src: HTMLCanvasElement, mask: HTMLCanvasElement, b: Beauty, ra
   const u = (n: string) => gl.getUniformLocation(p, n);
   gl.uniform1i(u('img'), 0); gl.uniform1i(u('mask'), 1);
   gl.uniform2f(u('step_'), radius / src.width, radius / src.height);
-  gl.uniform1f(u('smooth_'), b.smooth / 100); gl.uniform1f(u('keep'), b.texture / 100);
+  gl.uniform1f(u('smooth_'), Math.pow(b.smooth / 100, 0.65)); gl.uniform1f(u('even_'), b.even / 100); gl.uniform1f(u('keep'), b.texture / 100);
   gl.uniform1f(u('bright'), b.bright / 100); gl.uniform1f(u('tone'), b.tone / 100);
   gl.viewport(0, 0, cv.width, cv.height); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   const out = mk(cv.width, cv.height); out.getContext('2d')!.drawImage(cv, 0, 0);
@@ -206,7 +223,7 @@ export function beautify(src: CanvasImageSource, w: number, h: number, maxSide: 
   let cv = mk(Math.round(w * k), Math.round(h * k));
   const c = cv.getContext('2d')!; c.imageSmoothingQuality = 'high'; c.drawImage(src, 0, 0, cv.width, cv.height);
   const b = s.beauty;
-  if (an && (b.smooth || b.bright || b.tone)) {
+  if (an && (b.smooth || b.even || b.bright || b.tone)) {
     const fw = an.faces.length ? Math.max(...an.faces.map((f) => faceWidth(f, cv.width, cv.height))) : Math.max(cv.width, cv.height) / 3;
     cv = skinPass(cv, skinMask(an), b, fw * 0.045);
   }

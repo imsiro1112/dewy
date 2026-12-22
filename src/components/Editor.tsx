@@ -151,16 +151,17 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   const paint = () => {
     const v = view.current, r = rend.current; if (!v || !r?.ready) return;
     const s = stRef.current;
-    layout.current = compose(v, r.canvas, s.frame, strokesRef.current, compareRef.current ? [] : s.layers, assets.current, true);
+    const orig = compareRef.current;
+    layout.current = compose(v, r.canvas, orig ? null : s.frame, orig ? [] : strokesRef.current, orig ? [] : s.layers, assets.current, true);
     setAspect(v.width / v.height);
   };
   const draw = () => { rend.current?.render(compareRef.current ? NEUTRAL : toInput(stRef.current)); paint(); };
 
   useEffect(() => {
-    const r = rend.current, src = prepared; if (!r || !src) return;
+    const r = rend.current, src = compare && img ? { s: img, w: img.naturalWidth, h: img.naturalHeight } : prepared; if (!r || !src) return;
     const base = bake(src.s, src.w, src.h, st.geo, 1600);
     r.setSource(base); free(base); draw();
-  }, [prepared, st.geo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [prepared, st.geo, compare]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(draw, [st.params, st.hsl, st.curve, st.split, st.filter, st.effect, st.light, compare]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(paint, [st.layers, effStrokes, st.frame, assetsVer, cropping]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -513,6 +514,11 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
         </div>
         {!img && <div className="msg">불러오는 중…</div>}
         {compare && <span className="badge">원본</span>}
+        {dirty && !brush && (
+          <button className="reset-all" onClick={() => { setSel(null); setTool(null); setSub(null); commit(INIT); say('모두 취소했어요. 위의 ↶ 버튼으로 되살릴 수 있어요'); }}>
+            <Icon name="reset" size={18} />전체 취소
+          </button>
+        )}
         {dirty && !brush && (
           <button className="compare" aria-label="원본과 비교 (누르고 있기)"
             onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); setCompare(true); }}

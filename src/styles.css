@@ -36,6 +36,8 @@ button:disabled { opacity: .3; cursor: default; }
 .zoom canvas { display: block; }
 .msg { position: absolute; color: #aaa; font-size: 14px; text-align: center; line-height: 2.4; }
 .badge { position: absolute; top: 12px; left: 12px; background: rgba(0,0,0,.55); padding: 5px 10px; border-radius: 99px; font-size: 12px; }
+.compare, .reset-all { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.reset-all { position: absolute; left: 12px; bottom: 16px; height: 36px; padding: 0 14px; border-radius: 99px; background: rgba(0,0,0,.6); display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .compare { position: absolute; right: 12px; bottom: 12px; width: 44px; height: 44px; border-radius: 50%; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; }
 .compare:active { background: rgba(255,255,255,.25); }
 
