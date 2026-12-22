@@ -5,7 +5,7 @@ import { autoParams } from '../lib/auto';
 import { INIT, normalize, saveRecent, type EditState } from '../lib/store';
 import { EFFECTS, EFFECT_CATS, FILTERS, FILTER_CATS } from '../lib/looks';
 import { applyOp, findHealOffset, newCache, retouched, sourceMapper, type Op } from '../lib/retouch';
-import { compose, frameLayout, FRAMES, PALETTE, type Assets, type Layer, type Layout, type Stroke } from '../lib/layers';
+import { compose, frameLayout, slotRects, COLLAGES, FRAMES, PALETTE, type Assets, type Layer, type Layout, type Stroke } from '../lib/layers';
 import { useFit, useZoom } from '../lib/hooks';
 import Icon from './Icon';
 import Slider from './Slider';
@@ -75,6 +75,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   const [textEdit, setTextEdit] = useState<{ id?: string; value: string } | null>(null);
   const [thumbs, setThumbs] = useState<Record<string, Record<string, string>>>({});
   const [assetsVer, setAssetsVer] = useState(0);
+  const [favs, setFavs] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('dewy-fav') ?? '[]'); } catch { return []; } });
   const [, bump] = useState(0);
 
   const hist = useRef({ stack: [first], i: 0 });
@@ -86,6 +87,8 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLCanvasElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
+  const cellInput = useRef<HTMLInputElement>(null);
+  const cellPick = useRef(1);
   const rend = useRef<Renderer | null>(null);
   const cache = useRef(newCache());
   const assets = useRef<Assets>(new Map());
@@ -138,7 +141,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   const paint = () => {
     const v = view.current, r = rend.current; if (!v || !r?.ready) return;
     const s = stRef.current;
-    layout.current = compose(v, r.canvas, s.frame, strokesRef.current, compareRef.current ? [] : s.layers, assets.current);
+    layout.current = compose(v, r.canvas, s.frame, strokesRef.current, compareRef.current ? [] : s.layers, assets.current, true);
     setAspect(v.width / v.height);
   };
   const draw = () => { rend.current?.render(compareRef.current ? NEUTRAL : toInput(stRef.current)); paint(); };
@@ -167,7 +170,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
       else {
         tr.render(NEUTRAL);
         const t = document.createElement('canvas');
-        for (const f of FRAMES) { compose(t, tr.canvas, { id: f.id, color: f.id.startsWith('fit') ? 'blur' : '#ffffff' }, [], [], assets.current); out[f.id] = t.toDataURL('image/jpeg', 0.72); }
+        for (const f of FRAMES) { compose(t, tr.canvas, { id: f.id, color: f.id.startsWith('fit') ? 'blur' : '#ffffff' }, [], [], assets.current, true); out[f.id] = t.toDataURL('image/jpeg', 0.72); }
       }
       setThumbs((p) => ({ ...p, [tab]: out }));
     } catch { /* 썸네일 없이도 동작 */ } finally { tr?.dispose(); }
@@ -252,6 +255,11 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
       const hit = hitLayer(st.layers, p.pts[0], p.pts[1], aspect);
       setSel(hit?.id ?? null);
       if (hit) setSub(null);
+      else if (st.frame && COLLAGES[st.frame.id]) {
+        const L = layout.current, x = p.pts[0] * L.W, y = p.pts[1] * L.H;
+        const i = slotRects(st.frame.id, L.W, L.H).findIndex(([sx, sy, sw, sh]) => x >= sx && x <= sx + sw && y >= sy && y <= sy + sh);
+        if (i > 0) { cellPick.current = i; cellInput.current?.click(); }
+      }
     }
   };
 
@@ -281,6 +289,20 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
       addLayer({ kind: 'photo', size: 0.45, asset: id, ar: im.naturalWidth / im.naturalHeight });
     } catch { say('사진을 열 수 없습니다'); }
   };
+  const fillCell = async (f?: File) => {
+    const frame = stRef.current.frame; if (!f || !frame) return;
+    try {
+      const im = await loadImage(f), id = uid();
+      assets.current.set(id, { blob: f, img: im });
+      const cells = [...(frame.cells ?? [])]; cells[cellPick.current] = id;
+      commit({ ...stRef.current, frame: { ...frame, cells } });
+    } catch { say('사진을 열 수 없습니다'); }
+  };
+  const toggleFav = (id: string) => {
+    const next = favs.includes(id) ? favs.filter((f) => f !== id) : [...favs, id];
+    setFavs(next);
+    try { localStorage.setItem('dewy-fav', JSON.stringify(next)); } catch { /* 저장 불가 시 이번 실행에서만 유지 */ }
+  };
   const addDate = () => {
     const d = new Date(), p = (n: number) => String(n).padStart(2, '0');
     const layer: Layer = { id: uid(), kind: 'text', x: 0.74, y: 0.93, rot: 0, size: 0.045, text: `'${String(d.getFullYear()).slice(2)} ${p(d.getMonth() + 1)} ${p(d.getDate())}`, color: '#ff9f1c', font: 3, bold: true };
@@ -295,7 +317,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
     t.width = Math.round(v.width * k); t.height = Math.round(v.height * k);
     t.getContext('2d')!.drawImage(v, 0, 0, t.width, t.height);
     const used: Record<string, Blob> = {};
-    for (const l of s.layers) if (l.asset && assets.current.has(l.asset)) used[l.asset] = assets.current.get(l.asset)!.blob;
+    for (const id of [...s.layers.map((l) => l.asset), ...(s.frame?.cells ?? [])]) if (id && assets.current.has(id)) used[id] = assets.current.get(id)!.blob;
     await saveRecent({ id: entry.id, file: entry.file, state: s, thumb: t.toDataURL('image/jpeg', 0.8), updated: Date.now(), assets: used });
   };
   const exit = async () => { await persist(); onExit(); };
@@ -312,7 +334,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
       const sw = full ? full.width : img.naturalWidth, sh = full ? full.height : img.naturalHeight;
       // 템플릿이 붙으면 결과물이 커지므로, 전체가 iOS 캔버스 한도(약 1,670만 화소) 안에 들도록 사진 크기를 정한다
       const u = frameLayout(s.frame, 1000, Math.round((1000 * sh * s.geo.crop.h) / (sw * s.geo.crop.w)) || 1000);
-      const grow = (u.W * u.H) / (u.w * u.h), plain = !s.frame && !s.layers.length && !s.strokes.length;
+      const grow = Math.max(1, (u.W * u.H) / (u.w * u.h)), plain = !s.frame && !s.layers.length && !s.strokes.length;
       const base = bake(full ?? img, sw, sh, s.geo, Math.min(ex.maxTex, 8192), (plain ? 16_000_000 : 14_000_000) / grow);
       if (full) free(full);
       ex.setSource(base); free(base); ex.render(toInput(s));
@@ -359,6 +381,7 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   return (
     <div className="editor">
       <input ref={photoInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; addPhoto(f); }} />
+      <input ref={cellInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; fillCell(f); }} />
       <header className="topbar">
         {brush ? <span className="mode-title">{BRUSH_TITLE[brush.mode]}</span> : <>
           <button onClick={exit} aria-label="뒤로"><Icon name="back" /></button>
@@ -432,13 +455,20 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
             {tab === 'deco' && sub === 'sticker' && <StickerPanel onPick={(s) => addLayer({ kind: 'sticker', size: 0.16, text: s })} />}
             {tab === 'deco' && sub === 'shape' && <ShapePanel onPick={(s) => addLayer({ kind: 'shape', size: 0.3, shape: s, color: '#ffffff', fill: false })} />}
 
-            {tab === 'frame' && <FramePanel frame={st.frame} thumbs={thumbs.frame ?? {}} onPick={(frame) => commit({ ...st, frame })} />}
+            {tab === 'frame' && <FramePanel frame={st.frame} thumbs={thumbs.frame ?? {}} onPick={(frame) => {
+              commit({ ...st, frame: frame && { ...frame, cells: st.frame?.cells } });
+              if (frame && COLLAGES[frame.id]) say('+ 칸을 눌러 사진을 넣으세요');
+            }} />}
             {(tab === 'filter' || tab === 'effect') && <>
               <div className="slider-slot">
-                {st[tab] ? <Slider label="강도" value={st[tab]!.amt} min={0} max={100} onChange={(v) => live({ [tab]: { ...stRef.current[tab]!, amt: v } })} onCommit={() => commit()} />
+                {st[tab] ? <>
+                  <button className={favs.includes(`${tab}:${st[tab]!.id}`) ? 'fav on' : 'fav'} aria-label="즐겨찾기" onClick={() => toggleFav(`${tab}:${st[tab]!.id}`)}><Icon name="star" size={22} /></button>
+                  <Slider label="강도" value={st[tab]!.amt} min={0} max={100} onChange={(v) => live({ [tab]: { ...stRef.current[tab]!, amt: v } })} onCommit={() => commit()} />
+                </>
                   : <p className="hint">{tab === 'filter' ? '필터를 선택하세요' : '이펙트를 선택하세요'}</p>}
               </div>
-              <ThumbRow key={tab} items={tab === 'filter' ? FILTERS : EFFECTS} cats={tab === 'filter' ? FILTER_CATS : EFFECT_CATS} thumbs={thumbs[tab] ?? {}} value={st[tab]?.id ?? null} onPick={pickPreset(tab)} />
+              <ThumbRow key={tab} items={tab === 'filter' ? FILTERS : EFFECTS} cats={tab === 'filter' ? FILTER_CATS : EFFECT_CATS} thumbs={thumbs[tab] ?? {}} value={st[tab]?.id ?? null} onPick={pickPreset(tab)}
+                favs={favs.filter((f) => f.startsWith(`${tab}:`)).map((f) => f.slice(tab.length + 1))} />
             </>}
             {tab === 'adjust' && !sub && (
               <div className="slider-slot">

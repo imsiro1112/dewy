@@ -5,7 +5,24 @@ export type Layer = {
   shape?: string; fill?: boolean; asset?: string; ar?: number;
 };
 export type Stroke = { color: string; size: number; pts: number[] };
-export type Frame = { id: string; color: string };
+export type Frame = { id: string; color: string; cells?: (string | null)[] };
+type Rect = [number, number, number, number];
+/** 콜라주: ar=결과물 가로/세로, slots=칸의 [x,y,w,h] 비율. 첫 칸이 편집 중인 사진 */
+export const COLLAGES: Record<string, { name: string; ar: number; slots: Rect[] }> = {
+  col2: { name: '좌우 2분할', ar: 1, slots: [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]] },
+  row2: { name: '상하 2분할', ar: 4 / 5, slots: [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]] },
+  row3: { name: '3단', ar: 4 / 5, slots: [[0, 0, 1, 1 / 3], [0, 1 / 3, 1, 1 / 3], [0, 2 / 3, 1, 1 / 3]] },
+  mix3: { name: '1+2', ar: 4 / 5, slots: [[0, 0, 1, 0.6], [0, 0.6, 0.5, 0.4], [0.5, 0.6, 0.5, 0.4]] },
+  grid4: { name: '4분할', ar: 1, slots: [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]] },
+  strip4: { name: '네컷', ar: 0.36, slots: [[0, 0, 1, 0.25], [0, 0.25, 1, 0.25], [0, 0.5, 1, 0.25], [0, 0.75, 1, 0.25]] },
+};
+/** 콜라주 각 칸의 실제 위치(px) */
+export function slotRects(id: string, W: number, H: number): Rect[] {
+  const g = Math.max(W, H) * 0.012;
+  return COLLAGES[id].slots.map(([x, y, w, h]) => [
+    x * (W - g) + g, y * (H - g) + g, w * (W - g) - g, h * (H - g) - g,
+  ]);
+}
 export type Assets = Map<string, { blob: Blob; img: HTMLImageElement }>;
 
 export const PALETTE = ['#ffffff', '#111111', '#ff5c4a', '#ff9f1c', '#ffd60a', '#34c759', '#5ac8fa', '#2f6bff', '#a55eea', '#ff7eb6'];
@@ -111,6 +128,7 @@ export const FRAMES: { id: string; name: string; colors: boolean }[] = [
   { id: 'thin', name: '얇은 테두리', colors: true }, { id: 'thick', name: '두꺼운 테두리', colors: true },
   { id: 'polaroid', name: '폴라로이드', colors: true }, { id: 'card', name: '카드', colors: true },
   { id: 'film', name: '필름', colors: false }, { id: 'cinema', name: '시네마', colors: false },
+  ...Object.entries(COLLAGES).map(([id, c]) => ({ id, name: c.name, colors: true })),
   { id: 'fit11', name: '1:1 맞춤', colors: true }, { id: 'fit45', name: '4:5 맞춤', colors: true }, { id: 'fit916', name: '9:16 맞춤', colors: true },
 ];
 export const FRAME_COLORS = ['#ffffff', '#111111', '#f6f1e7', '#ffe3ea', '#dcebff', '#e4f2e1'];
@@ -122,6 +140,12 @@ export function frameLayout(f: Frame | null, pw: number, ph: number): Layout {
   const L = Math.max(pw, ph), id = f?.id;
   const pad = (l: number, t: number, r: number, b: number): Layout =>
     ({ W: Math.round(pw + l + r), H: Math.round(ph + t + b), x: Math.round(l), y: Math.round(t), w: pw, h: ph });
+  if (id && COLLAGES[id]) {
+    const ar = COLLAGES[id].ar, long = Math.max(pw, ph);
+    const W = Math.round(ar >= 1 ? long : Math.max(long * ar, 1080)), H = Math.round(W / ar);
+    const [sx, sy, sw, sh] = slotRects(id, W, H)[0], k = Math.max(sw / pw, sh / ph);
+    return { W, H, x: sx + (sw - pw * k) / 2, y: sy + (sh - ph * k) / 2, w: pw * k, h: ph * k };
+  }
   if (id === 'thin') { const p = L * 0.03; return pad(p, p, p, p); }
   if (id === 'thick') { const p = L * 0.08; return pad(p, p, p, p); }
   if (id === 'polaroid') { const p = pw * 0.06; return pad(p, p, p, pw * 0.24); }
@@ -137,8 +161,28 @@ export function frameLayout(f: Frame | null, pw: number, ph: number): Layout {
   return { W: pw, H: ph, x: 0, y: 0, w: pw, h: ph };
 }
 
-function drawFrame(ctx: CanvasRenderingContext2D, f: Frame | null, photo: CanvasImageSource, L: Layout) {
+function drawFrame(ctx: CanvasRenderingContext2D, f: Frame | null, photo: CanvasImageSource, L: Layout, assets: Assets, guide: boolean) {
   const id = f?.id;
+  if (f && id && COLLAGES[id]) {
+    ctx.fillStyle = f.color; ctx.fillRect(0, 0, L.W, L.H);
+    ctx.imageSmoothingQuality = 'high';
+    slotRects(id, L.W, L.H).forEach(([x, y, w, h], i) => {
+      ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+      const cell = i ? assets.get(f.cells?.[i] ?? '') : null;
+      if (i === 0) ctx.drawImage(photo, L.x, L.y, L.w, L.h);
+      else if (cell) {
+        const iw = cell.img.naturalWidth, ih = cell.img.naturalHeight, k = Math.max(w / iw, h / ih);
+        ctx.drawImage(cell.img, x + (w - iw * k) / 2, y + (h - ih * k) / 2, iw * k, ih * k);
+      } else if (guide) {
+        ctx.fillStyle = '#3a3a3a'; ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = '#cfcfcf'; ctx.lineWidth = L.W * 0.008; ctx.lineCap = 'round';
+        const r = Math.min(w, h) * 0.12, cx = x + w / 2, cy = y + h / 2;
+        ctx.beginPath(); ctx.moveTo(cx - r, cy); ctx.lineTo(cx + r, cy); ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy + r); ctx.stroke();
+      }
+      ctx.restore();
+    });
+    return;
+  }
   if (f && id !== 'cinema') {
     if (id === 'film') ctx.fillStyle = '#0d0d0d';
     else if (f.color === BLUR_BG) {
@@ -174,11 +218,11 @@ function drawFrame(ctx: CanvasRenderingContext2D, f: Frame | null, photo: Canvas
 }
 
 /** 사진 + 템플릿 + 그림 + 레이어를 한 장으로 합친다 */
-export function compose(target: HTMLCanvasElement, photo: HTMLCanvasElement, f: Frame | null, strokes: Stroke[], layers: Layer[], assets: Assets): Layout {
+export function compose(target: HTMLCanvasElement, photo: HTMLCanvasElement, f: Frame | null, strokes: Stroke[], layers: Layer[], assets: Assets, guide = false): Layout {
   const L = frameLayout(f, photo.width, photo.height);
   target.width = L.W; target.height = L.H;
   const ctx = target.getContext('2d')!;
-  drawFrame(ctx, f, photo, L);
+  drawFrame(ctx, f, photo, L, assets, guide);
   drawStrokes(ctx, L.W, L.H, strokes);
   drawLayers(ctx, L.W, L.H, layers, assets);
   return L;

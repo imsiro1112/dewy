@@ -6,11 +6,14 @@ import Icon from './Icon';
 import Slider from './Slider';
 
 /* 필터·이펙트·템플릿 공용: 미리보기 썸네일 줄 */
-export function ThumbRow({ items, cats, thumbs, value, onPick }: {
+export function ThumbRow({ items: all, cats, thumbs, value, onPick, favs = [] }: {
+  favs?: string[];
   items: Preset[]; cats?: string[]; thumbs: Record<string, string>; value: string | null; onPick: (id: string | null) => void;
 }) {
   const row = useRef<HTMLDivElement>(null);
   const [cat, setCat] = useState(cats?.[0]);
+  // 즐겨찾기한 항목을 맨 앞으로
+  const items = [...favs.flatMap((id) => all.filter((i) => i.id === id)), ...all.filter((i) => !favs.includes(i.id))];
   const jump = (c: string) => {
     setCat(c);
     row.current?.querySelector(`[data-cat="${c}"]`)?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
@@ -22,7 +25,7 @@ export function ThumbRow({ items, cats, thumbs, value, onPick }: {
         <button className={value === null ? 'thumb none on' : 'thumb none'} onClick={() => onPick(null)}><Icon name="none" size={30} /><span>없음</span></button>
         {items.map((it) => (
           <button key={it.id} data-cat={it.cat} className={it.id === value ? 'thumb on' : 'thumb'} onClick={() => onPick(it.id)}>
-            {thumbs[it.id] ? <img src={thumbs[it.id]} alt="" /> : <i />}<span>{it.name}</span>
+            {thumbs[it.id] ? <img src={thumbs[it.id]} alt="" /> : <i />}<span>{favs.includes(it.id) ? '★ ' : ''}{it.name}</span>
           </button>
         ))}
       </div>
@@ -123,8 +126,10 @@ export function FramePanel({ frame, thumbs, onPick }: { frame: Frame | null; thu
         {def?.colors && frame && <Swatches colors={fit ? [BLUR_BG, ...FRAME_COLORS] : FRAME_COLORS} value={frame.color} onPick={(c) => onPick({ ...frame, color: c })} />}
         {!def?.colors && <p className="hint">{frame ? '색을 바꿀 수 없는 템플릿입니다' : '템플릿을 선택하세요'}</p>}
       </div>
+      <div className="frames">
       <ThumbRow items={FRAMES.map((f) => ({ ...f, cat: '' }))} thumbs={thumbs} value={frame?.id ?? null}
         onPick={(id) => onPick(id ? { id, color: id.startsWith('fit') ? BLUR_BG : frame?.color && frame.color !== BLUR_BG ? frame.color : '#ffffff' } : null)} />
+      </div>
     </>
   );
 }

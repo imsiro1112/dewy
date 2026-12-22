@@ -159,3 +159,9 @@ button:disabled { opacity: .3; cursor: default; }
 .text-sheet textarea { width: 100%; max-width: 420px; background: transparent; border: 0; border-bottom: 1.500px solid #777; color: #fff; font: inherit; font-size: 24px; font-weight: 700; text-align: center; padding: 12px 4px; outline: none; resize: none; -webkit-user-select: text; user-select: text; }
 .text-actions { display: flex; gap: 10px; width: 100%; max-width: 420px; }
 .text-actions .pill { flex: 1; }
+
+.fav { flex: none; width: 44px; height: 44px; margin-left: 8px; display: flex; align-items: center; justify-content: center; }
+.fav + .slider { padding-left: 4px; }
+.fav.on { color: #ffd60a; }
+.fav.on svg { fill: currentColor; }
+.frames .thumb img { object-fit: contain; }
