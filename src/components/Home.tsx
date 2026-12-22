@@ -3,8 +3,8 @@ import Icon from './Icon';
 
 type Props = { recents: Recent[]; onPick: (tool?: string) => void; onOpen: (r: Recent) => void; onClear: () => void };
 const SHORTCUTS = [
-  { key: 'auto', label: '자동 조정' }, { key: 'crop', label: '자르기' }, { key: 'brightness', label: '밝기' }, { key: 'contrast', label: '대비' },
-  { key: 'saturation', label: '채도' }, { key: 'temperature', label: '온도' }, { key: 'sharpen', label: '선명하게' }, { key: 'vignette', label: '비네트' },
+  { key: 'auto', label: '자동 조정' }, { key: 'crop', label: '자르기' }, { key: 'filter', label: '필터' }, { key: 'effect', label: '이펙트' },
+  { key: 'text', label: '텍스트' }, { key: 'mosaic', label: '모자이크' }, { key: 'brightness', label: '밝기' }, { key: 'frame', label: '템플릿' },
 ];
 
 export default function Home({ recents, onPick, onOpen, onClear }: Props) {

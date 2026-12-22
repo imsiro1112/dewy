@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Renderer, type Params } from '../gl/renderer';
+import { Renderer, type RenderInput } from '../gl/renderer';
 import { bake, oriented, rotateGeo, flipGeo, FULL, type Crop, type Geo } from '../lib/geometry';
 import { useFit } from '../lib/hooks';
 import Icon from './Icon';
 import Slider from './Slider';
 
-type Props = { img: HTMLImageElement; geo: Geo; params: Params; onCancel: () => void; onDone: (g: Geo) => void };
+type Props = { src: CanvasImageSource; iw: number; ih: number; geo: Geo; input: RenderInput; onCancel: () => void; onDone: (g: Geo) => void };
 const RATIOS: { label: string; v: number | null | 'orig' }[] = [
   { label: '자유', v: null }, { label: '원본', v: 'orig' }, { label: '1:1', v: 1 }, { label: '4:5', v: 4 / 5 },
   { label: '3:4', v: 3 / 4 }, { label: '9:16', v: 9 / 16 }, { label: '4:3', v: 4 / 3 }, { label: '16:9', v: 16 / 9 },
@@ -13,7 +13,7 @@ const RATIOS: { label: string; v: number | null | 'orig' }[] = [
 const MIN = 0.1;
 type Mode = 'move' | 'tl' | 'tr' | 'bl' | 'br';
 
-export default function CropTool({ img, geo: initial, params, onCancel, onDone }: Props) {
+export default function CropTool({ src: img, iw, ih, geo: initial, input, onCancel, onDone }: Props) {
   const [geo, setGeo] = useState<Geo>(initial);
   const [ratio, setRatio] = useState(0);
   const stage = useRef<HTMLDivElement>(null);
@@ -21,7 +21,6 @@ export default function CropTool({ img, geo: initial, params, onCancel, onDone }
   const box = useRef<HTMLDivElement>(null);
   const rend = useRef<Renderer | null>(null);
   const drag = useRef<{ mode: Mode; sx: number; sy: number; start: Crop } | null>(null);
-  const iw = img.naturalWidth, ih = img.naturalHeight;
   const { W, H } = oriented(iw, ih, geo);
   const fit = useFit(stage, W / H, 22);
 
@@ -32,8 +31,8 @@ export default function CropTool({ img, geo: initial, params, onCancel, onDone }
   useEffect(() => {
     const r = rend.current; if (!r) return;
     r.setSource(bake(img, iw, ih, geo, 1400, Infinity, false));
-    r.render({ ...params, vignette: 0 });
-  }, [img, iw, ih, geo.rot, geo.flip, geo.angle, params]);
+    r.render({ ...input, params: { ...input.params, vignette: 0 } });
+  }, [img, iw, ih, geo.rot, geo.flip, geo.angle, input]);
 
   /** 정규화 좌표 기준 비율 (가로/세로) */
   const normRatio = (i: number) => {

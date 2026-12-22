@@ -1,28 +1,50 @@
-import { useEffect, useRef, useState } from 'react';
-import { Renderer, ZERO, type ParamKey, type Params } from '../gl/renderer';
-import { bake, flipGeo, rotateGeo, GEO0 } from '../lib/geometry';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { NEUTRAL, Renderer, ZERO, type ParamKey, type Params, type RenderInput } from '../gl/renderer';
+import { bake, flipGeo, rotateGeo } from '../lib/geometry';
 import { autoParams } from '../lib/auto';
-import { saveRecent, type EditState } from '../lib/store';
+import { INIT, normalize, saveRecent, type EditState } from '../lib/store';
+import { EFFECTS, EFFECT_CATS, FILTERS, FILTER_CATS } from '../lib/looks';
+import { applyOp, findHealOffset, newCache, retouched, sourceMapper, type Op } from '../lib/retouch';
+import { compose, frameLayout, FRAMES, PALETTE, type Assets, type Layer, type Layout, type Stroke } from '../lib/layers';
 import { useFit, useZoom } from '../lib/hooks';
 import Icon from './Icon';
 import Slider from './Slider';
 import CropTool from './CropTool';
+import LayerBox, { hitLayer } from './LayerBox';
+import { CurvePanel, FramePanel, HslPanel, LayerPanel, ShapePanel, SplitPanel, StickerPanel, Swatches, ThumbRow } from './Panels';
 
-export type Entry = { id: string; file: Blob; state?: EditState };
+export type Entry = { id: string; file: Blob; state?: Partial<EditState>; assets?: Record<string, Blob> };
 type Props = { entry: Entry; initialTool?: string; onExit: () => void };
+type Tab = 'frame' | 'tools' | 'deco' | 'filter' | 'adjust' | 'effect';
+type Sub = null | 'hsl' | 'curve' | 'split' | 'sticker' | 'shape';
+type BrushMode = 'mosaic' | 'blur' | 'clone' | 'heal' | 'draw';
+type Brush = { mode: BrushMode; size: number; color: string; ops: Op[]; strokes: Stroke[]; src?: [number, number]; srcView?: [number, number]; off?: [number, number] };
 
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'frame', label: '템플릿' }, { id: 'tools', label: '도구' }, { id: 'deco', label: '꾸미기' },
+  { id: 'filter', label: '필터' }, { id: 'adjust', label: '조정' }, { id: 'effect', label: '이펙트' },
+];
 export const ADJUST: { key: ParamKey; label: string; min: number }[] = [
   { key: 'brightness', label: '밝기', min: -100 }, { key: 'brilliance', label: '휘도', min: -100 },
   { key: 'contrast', label: '대비', min: -100 }, { key: 'saturation', label: '채도', min: -100 },
   { key: 'vibrance', label: '색 선명도', min: -100 }, { key: 'sharpen', label: '선명하게', min: 0 },
-  { key: 'blur', label: '흐리게', min: 0 }, { key: 'highlights', label: '하이라이트', min: -100 },
-  { key: 'shadows', label: '그림자', min: -100 }, { key: 'temperature', label: '온도', min: -100 },
+  { key: 'clarity', label: '텍스처', min: -100 }, { key: 'blur', label: '흐리게', min: 0 },
+  { key: 'highlights', label: '하이라이트', min: -100 }, { key: 'shadows', label: '그림자', min: -100 },
+  { key: 'dehaze', label: '디헤이즈', min: -100 }, { key: 'temperature', label: '온도', min: -100 },
   { key: 'tint', label: '틴트', min: -100 }, { key: 'vignette', label: '비네트', min: -100 },
   { key: 'grain', label: '그레인', min: 0 },
 ];
-const INIT: EditState = { params: ZERO, geo: GEO0, auto: false };
+const BRUSH_TITLE: Record<BrushMode, string> = { mosaic: '모자이크', blur: '모자이크', clone: '복제', heal: '잡티 지우기', draw: '브러시' };
 const same = (a: EditState, b: EditState) => JSON.stringify(a) === JSON.stringify(b);
+const uid = () => Math.random().toString(36).slice(2, 10);
 
+function toInput(s: EditState): RenderInput {
+  return {
+    params: s.params, hsl: s.hsl, curve: s.curve, split: s.split,
+    look: FILTERS.find((f) => f.id === s.filter?.id)?.look ?? null, lookAmt: s.filter?.amt ?? 0,
+    fx: EFFECTS.find((f) => f.id === s.effect?.id)?.fx ?? 0, fxAmt: s.effect?.amt ?? 0,
+  };
+}
 function loadImage(file: Blob): Promise<HTMLImageElement> {
   return new Promise((res, rej) => {
     const img = new Image();
@@ -31,32 +53,55 @@ function loadImage(file: Blob): Promise<HTMLImageElement> {
     img.src = URL.createObjectURL(file);
   });
 }
+const free = (c: HTMLCanvasElement) => { c.width = c.height = 0; };
 
 export default function Editor({ entry, initialTool, onExit }: Props) {
+  const first = useMemo(() => normalize(entry.state), [entry.state]);
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [error, setError] = useState('');
-  const [st, setSt] = useState<EditState>(entry.state ?? INIT);
-  const [tab, setTab] = useState<'tools' | 'adjust'>(initialTool === 'crop' ? 'tools' : 'adjust');
+  const [st, setSt] = useState<EditState>(first);
+  const [tab, setTab] = useState<Tab>(() => (({ crop: 'tools', mosaic: 'tools', filter: 'filter', effect: 'effect', text: 'deco', frame: 'frame' } as Record<string, Tab>)[initialTool ?? ''] ?? 'adjust'));
   const [tool, setTool] = useState<ParamKey | null>(ADJUST.some((a) => a.key === initialTool) ? (initialTool as ParamKey) : null);
+  const [sub, setSub] = useState<Sub>(null);
   const [cropping, setCropping] = useState(false);
   const [compare, setCompare] = useState(false);
   const [aspect, setAspect] = useState(1);
   const [busy, setBusy] = useState('');
   const [result, setResult] = useState<{ url: string; file: File } | null>(null);
   const [toast, setToast] = useState('');
+  const [brush, setBrush] = useState<Brush | null>(null);
+  const [trail, setTrail] = useState<number[] | null>(null);
+  const [sel, setSel] = useState<string | null>(null);
+  const [textEdit, setTextEdit] = useState<{ id?: string; value: string } | null>(null);
+  const [thumbs, setThumbs] = useState<Record<string, Record<string, string>>>({});
+  const [assetsVer, setAssetsVer] = useState(0);
   const [, bump] = useState(0);
 
-  const hist = useRef({ stack: [entry.state ?? INIT], i: 0 });
+  const hist = useRef({ stack: [first], i: 0 });
   const stRef = useRef(st); stRef.current = st;
+  const brushRef = useRef(brush); brushRef.current = brush;
+  const compareRef = useRef(compare); compareRef.current = compare;
   const autoPrev = useRef<Params>(ZERO);
   const stage = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const view = useRef<HTMLCanvasElement>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
   const rend = useRef<Renderer | null>(null);
+  const cache = useRef(newCache());
+  const assets = useRef<Assets>(new Map());
+  const layout = useRef<Layout>({ W: 1, H: 1, x: 0, y: 0, w: 1, h: 1 });
+  const thumbKey = useRef<Record<string, string>>({});
+  const ptr = useRef<{ id: number; pts: number[]; x: number; y: number; t: number; multi: boolean } | null>(null);
+  const downs = useRef(new Set<number>());
+  const lockOne = useRef(false); lockOne.current = !!brush;
   const fit = useFit(stage, aspect, 0);
-  useZoom(stage, wrap, !cropping && !!img);
+  useZoom(stage, wrap, !cropping && !!img, lockOne);
 
-  const say = (m: string) => { setToast(m); setTimeout(() => setToast(''), 2200); };
+  const effOps = useMemo(() => (brush?.ops.length ? st.ops.concat(brush.ops) : st.ops), [st.ops, brush?.ops]);
+  const effStrokes = useMemo(() => (brush?.strokes.length ? st.strokes.concat(brush.strokes) : st.strokes), [st.strokes, brush?.strokes]);
+  const strokesRef = useRef(effStrokes); strokesRef.current = effStrokes;
+
+  const say = (m: string) => { setToast(m); setTimeout(() => setToast(''), 2400); };
   const commit = (s: EditState = stRef.current) => {
     const h = hist.current;
     if (same(h.stack[h.i], s)) { setSt(s); return; }
@@ -66,65 +111,215 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   const step = (d: number) => {
     const h = hist.current, i = h.i + d;
     if (i < 0 || i >= h.stack.length) return;
-    h.i = i; setSt(h.stack[i]); bump((n) => n + 1);
+    h.i = i; setSt(h.stack[i]); setSel(null); bump((n) => n + 1);
   };
+  const live = (p: Partial<EditState>) => setSt({ ...stRef.current, ...p });
+
+  /* ── 사진·첨부 불러오기 ── */
+  useEffect(() => {
+    let url = '', dead = false;
+    (async () => {
+      try {
+        for (const [id, blob] of Object.entries(entry.assets ?? {})) assets.current.set(id, { blob, img: await loadImage(blob) });
+        const im = await loadImage(entry.file);
+        if (dead) return;
+        url = im.src; rend.current = new Renderer(document.createElement('canvas'), true); setImg(im);
+      } catch (e) { setError((e as Error).message); }
+    })();
+    return () => { dead = true; if (url) URL.revokeObjectURL(url); rend.current?.dispose(); rend.current = null; };
+  }, [entry]);
+
+  /* ── 그리기 3단계: 원본 준비 → 색 처리(GPU) → 템플릿·레이어 합성 ── */
+  const source = () => {
+    if (!img) return null;
+    if (effOps.length || brushRef.current) { const c = retouched(img, effOps, cache.current, 2000); return { s: c as CanvasImageSource, w: c.width, h: c.height }; }
+    return { s: img as CanvasImageSource, w: img.naturalWidth, h: img.naturalHeight };
+  };
+  const paint = () => {
+    const v = view.current, r = rend.current; if (!v || !r?.ready) return;
+    const s = stRef.current;
+    layout.current = compose(v, r.canvas, s.frame, strokesRef.current, compareRef.current ? [] : s.layers, assets.current);
+    setAspect(v.width / v.height);
+  };
+  const draw = () => { rend.current?.render(compareRef.current ? NEUTRAL : toInput(stRef.current)); paint(); };
 
   useEffect(() => {
-    let url = '';
-    loadImage(entry.file).then((im) => { url = im.src; setImg(im); }).catch((e) => setError(e.message));
-    return () => { if (url) URL.revokeObjectURL(url); };
-  }, [entry.file]);
+    const r = rend.current, src = source(); if (!r || !src) return;
+    const base = bake(src.s, src.w, src.h, st.geo, 1600);
+    r.setSource(base); free(base); draw();
+  }, [img, st.geo, effOps, !!brush]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(draw, [st.params, st.hsl, st.curve, st.split, st.filter, st.effect, compare]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(paint, [st.layers, effStrokes, st.frame, assetsVer, cropping]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 자르기 화면에서는 캔버스가 사라지므로 편집 화면으로 돌아올 때마다 렌더러를 새로 만든다
+  /* ── 필터·이펙트·템플릿 미리보기 썸네일 ── */
   useEffect(() => {
-    if (!img || cropping || !canvas.current) return;
-    try { rend.current = new Renderer(canvas.current); } catch (e) { setError((e as Error).message); return; }
-    return () => { rend.current?.dispose(); rend.current = null; };
-  }, [img, cropping]);
+    if (!img || cropping || !['filter', 'effect', 'frame'].includes(tab)) return;
+    const key = JSON.stringify(st.geo) + effOps.length;
+    if (thumbKey.current[tab] === key) return;
+    thumbKey.current[tab] = key;
+    const src = source()!, small = bake(src.s, src.w, src.h, st.geo, 150), out: Record<string, string> = {};
+    let tr: Renderer | null = null;
+    try {
+      tr = new Renderer(document.createElement('canvas'), true); tr.setSource(small);
+      const snap = () => tr!.canvas.toDataURL('image/jpeg', 0.72);
+      if (tab === 'filter') for (const f of FILTERS) { tr.render({ ...NEUTRAL, look: f.look, lookAmt: 100 }); out[f.id] = snap(); }
+      else if (tab === 'effect') for (const f of EFFECTS) { tr.render({ ...NEUTRAL, fx: f.fx, fxAmt: 100 }); out[f.id] = snap(); }
+      else {
+        tr.render(NEUTRAL);
+        const t = document.createElement('canvas');
+        for (const f of FRAMES) { compose(t, tr.canvas, { id: f.id, color: f.id.startsWith('fit') ? 'blur' : '#ffffff' }, [], [], assets.current); out[f.id] = t.toDataURL('image/jpeg', 0.72); }
+      }
+      setThumbs((p) => ({ ...p, [tab]: out }));
+    } catch { /* 썸네일 없이도 동작 */ } finally { tr?.dispose(); }
+  }, [tab, img, cropping, st.geo, effOps]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* ── 홈 바로가기로 들어온 경우 ── */
   useEffect(() => {
-    const r = rend.current; if (!img || !r) return;
-    const base = bake(img, img.naturalWidth, img.naturalHeight, st.geo, 1600);
-    r.setSource(base); setAspect(base.width / base.height);
-    r.render(compare ? ZERO : stRef.current.params);
-  }, [img, cropping, st.geo]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => { rend.current?.render(compare ? ZERO : st.params); }, [st.params, compare]);
-
-  useEffect(() => { if (img && initialTool === 'auto' && !entry.state) toggleAuto(); }, [img]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (img && initialTool === 'crop') setCropping(true); }, [img, initialTool]);
+    if (!img || entry.state) return;
+    if (initialTool === 'auto') toggleAuto();
+    if (initialTool === 'crop') setCropping(true);
+    if (initialTool === 'mosaic') startBrush('mosaic');
+    if (initialTool === 'text') setTextEdit({ value: '' });
+  }, [img]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleAuto = () => {
-    if (!img) return;
-    const s = stRef.current;
+    const s = stRef.current, src = source(); if (!src) return;
     if (s.auto) { commit({ ...s, auto: false, params: autoPrev.current }); return; }
     autoPrev.current = s.params;
-    const small = bake(img, img.naturalWidth, img.naturalHeight, s.geo, 256);
-    commit({ ...s, auto: true, params: { ...s.params, ...autoParams(small) } });
+    commit({ ...s, auto: true, params: { ...s.params, ...autoParams(bake(src.s, src.w, src.h, s.geo, 256)) } });
   };
 
+  /* ── 브러시 도구 (모자이크·복제·잡티·그리기) ── */
+  const startBrush = (mode: BrushMode) => {
+    setSel(null); setSub(null);
+    setBrush({ mode, size: mode === 'heal' ? 25 : 40, color: PALETTE[2], ops: [], strokes: [] });
+    if (mode === 'clone') say('복사해 올 곳을 먼저 탭하세요');
+  };
+  const brushRadius = (b: Brush) => (b.mode === 'draw' ? 0.004 + (b.size / 100) * 0.04 : 0.012 + (b.size / 100) * 0.08);
+  const finishStroke = (pts: number[]) => {
+    const b = brushRef.current; if (!b || !img) return;
+    if (b.mode === 'draw') { setBrush({ ...b, strokes: [...b.strokes, { color: b.color, size: brushRadius(b), pts }] }); return; }
+    const L = layout.current, map = sourceMapper(stRef.current.geo, img.naturalWidth, img.naturalHeight);
+    const sp: number[] = [];
+    for (let i = 0; i < pts.length; i += 2) sp.push(...map.point((pts[i] * L.W - L.x) / L.w, (pts[i + 1] * L.H - L.y) / L.h));
+    const r = map.radius((brushRadius(b) * L.W) / L.w);
+    if (b.mode === 'clone') {
+      if (!b.src) { setBrush({ ...b, src: [sp[0], sp[1]], srcView: [pts[0], pts[1]] }); say('이제 덮을 곳을 문지르세요'); return; }
+      const off = b.off ?? [b.src[0] - sp[0], b.src[1] - sp[1]];
+      setBrush({ ...b, off, ops: [...b.ops, { t: 'clone', pts: sp, r, dx: off[0], dy: off[1] }] });
+    } else if (b.mode === 'heal') {
+      const [dx, dy] = findHealOffset(retouched(img, effOps, cache.current, 2000), sp, r);
+      setBrush({ ...b, ops: [...b.ops, { t: 'clone', pts: sp, r, dx, dy }] });
+    } else setBrush({ ...b, ops: [...b.ops, { t: b.mode, pts: sp, r }] });
+  };
+  const brushUndo = () => {
+    const b = brush; if (!b) return;
+    if (b.mode === 'draw') setBrush({ ...b, strokes: b.strokes.slice(0, -1) });
+    else if (b.ops.length) setBrush({ ...b, ops: b.ops.slice(0, -1) });
+    else if (b.src) setBrush({ ...b, src: undefined, srcView: undefined, off: undefined });
+  };
+  const brushDone = (ok: boolean) => {
+    const b = brush; if (!b) return;
+    setBrush(null); setTrail(null);
+    if (ok && (b.ops.length || b.strokes.length)) commit({ ...stRef.current, ops: effOps, strokes: effStrokes });
+  };
+
+  /* ── 화면 터치: 브러시 칠하기 / 레이어 선택 ── */
+  const uvOf = (e: React.PointerEvent): [number, number] => {
+    const r = view.current!.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+  };
+  const onDown = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('button,[data-nozoom]') || !view.current) return;
+    downs.current.add(e.pointerId);
+    if (downs.current.size > 1) { if (ptr.current) ptr.current.multi = true; setTrail(null); return; }
+    const p = uvOf(e);
+    ptr.current = { id: e.pointerId, pts: [...p], x: e.clientX, y: e.clientY, t: performance.now(), multi: false };
+    if (brush && !(brush.mode === 'clone' && !brush.src)) setTrail([...p]);
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const p = ptr.current; if (!p || p.multi || p.id !== e.pointerId || !brush) return;
+    p.pts.push(...uvOf(e));
+    if (!(brush.mode === 'clone' && !brush.src)) setTrail(p.pts.slice());
+  };
+  const onUp = (e: React.PointerEvent) => {
+    downs.current.delete(e.pointerId);
+    const p = ptr.current; if (!p || p.id !== e.pointerId) return;
+    ptr.current = null; setTrail(null);
+    if (p.multi || e.type === 'pointercancel') return;
+    if (brush) { finishStroke(p.pts); return; }
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < 8 && performance.now() - p.t < 400) {
+      const hit = hitLayer(st.layers, p.pts[0], p.pts[1], aspect);
+      setSel(hit?.id ?? null);
+      if (hit) setSub(null);
+    }
+  };
+
+  /* ── 레이어 ── */
+  const selLayer = st.layers.find((l) => l.id === sel) ?? null;
+  const addLayer = (l: Omit<Layer, 'id' | 'x' | 'y' | 'rot'>) => {
+    const layer: Layer = { id: uid(), x: 0.5, y: 0.5, rot: 0, ...l };
+    commit({ ...stRef.current, layers: [...stRef.current.layers, layer] }); setSel(layer.id); setSub(null);
+  };
+  const patchLayer = (id: string, p: Partial<Layer>, done = false) => {
+    const s = { ...stRef.current, layers: stRef.current.layers.map((l) => (l.id === id ? { ...l, ...p } : l)) };
+    if (done) commit(s); else setSt(s);
+  };
+  const removeLayer = (id: string) => { commit({ ...stRef.current, layers: stRef.current.layers.filter((l) => l.id !== id) }); setSel(null); };
+  const submitText = () => {
+    const t = textEdit; if (!t) return;
+    setTextEdit(null);
+    const value = t.value.trim();
+    if (t.id) { if (value) patchLayer(t.id, { text: value }, true); else removeLayer(t.id); }
+    else if (value) addLayer({ kind: 'text', size: 0.075, text: value, color: '#ffffff', font: 0, bold: true });
+  };
+  const addPhoto = async (f?: File) => {
+    if (!f) return;
+    try {
+      const im = await loadImage(f), id = uid();
+      assets.current.set(id, { blob: f, img: im }); setAssetsVer((n) => n + 1);
+      addLayer({ kind: 'photo', size: 0.45, asset: id, ar: im.naturalWidth / im.naturalHeight });
+    } catch { say('사진을 열 수 없습니다'); }
+  };
+  const addDate = () => {
+    const d = new Date(), p = (n: number) => String(n).padStart(2, '0');
+    const layer: Layer = { id: uid(), kind: 'text', x: 0.74, y: 0.93, rot: 0, size: 0.045, text: `'${String(d.getFullYear()).slice(2)} ${p(d.getMonth() + 1)} ${p(d.getDate())}`, color: '#ff9f1c', font: 3, bold: true };
+    commit({ ...stRef.current, layers: [...stRef.current.layers, layer] }); setSel(layer.id);
+  };
+
+  /* ── 저장 ── */
   const persist = async () => {
-    const r = rend.current; if (!r?.ready) return;
-    r.render(stRef.current.params);
-    const k = 320 / Math.max(r.canvas.width, r.canvas.height);
+    const v = view.current; if (!v || !rend.current?.ready) return;
+    const s = stRef.current, k = 320 / Math.max(v.width, v.height);
     const t = document.createElement('canvas');
-    t.width = Math.round(r.canvas.width * k); t.height = Math.round(r.canvas.height * k);
-    t.getContext('2d')!.drawImage(r.canvas, 0, 0, t.width, t.height);
-    await saveRecent({ id: entry.id, file: entry.file, state: stRef.current, thumb: t.toDataURL('image/jpeg', 0.8), updated: Date.now() });
+    t.width = Math.round(v.width * k); t.height = Math.round(v.height * k);
+    t.getContext('2d')!.drawImage(v, 0, 0, t.width, t.height);
+    const used: Record<string, Blob> = {};
+    for (const l of s.layers) if (l.asset && assets.current.has(l.asset)) used[l.asset] = assets.current.get(l.asset)!.blob;
+    await saveRecent({ id: entry.id, file: entry.file, state: s, thumb: t.toDataURL('image/jpeg', 0.8), updated: Date.now(), assets: used });
   };
   const exit = async () => { await persist(); onExit(); };
 
   const exportImage = async () => {
     if (!img) return;
-    setBusy('원본 화질로 저장 준비 중…');
+    setSel(null); setBusy('원본 화질로 저장 준비 중…');
     await new Promise((r) => setTimeout(r, 60));
     let ex: Renderer | null = null;
     try {
+      const s = stRef.current;
       ex = new Renderer(document.createElement('canvas'), true);
-      // iOS 캔버스 한도(약 1,670만 화소)와 GPU 텍스처 한도 안에서 가장 크게
-      const base = bake(img, img.naturalWidth, img.naturalHeight, st.geo, Math.min(ex.maxTex, 8192), 16_000_000);
-      ex.setSource(base); ex.render(st.params);
-      const blob = await new Promise<Blob | null>((res) => ex!.canvas.toBlob(res, 'image/jpeg', 0.95));
+      const full = s.ops.length ? retouched(img, s.ops, newCache(), Infinity) : null;
+      const sw = full ? full.width : img.naturalWidth, sh = full ? full.height : img.naturalHeight;
+      // 템플릿이 붙으면 결과물이 커지므로, 전체가 iOS 캔버스 한도(약 1,670만 화소) 안에 들도록 사진 크기를 정한다
+      const u = frameLayout(s.frame, 1000, Math.round((1000 * sh * s.geo.crop.h) / (sw * s.geo.crop.w)) || 1000);
+      const grow = (u.W * u.H) / (u.w * u.h), plain = !s.frame && !s.layers.length && !s.strokes.length;
+      const base = bake(full ?? img, sw, sh, s.geo, Math.min(ex.maxTex, 8192), (plain ? 16_000_000 : 14_000_000) / grow);
+      if (full) free(full);
+      ex.setSource(base); free(base); ex.render(toInput(s));
+      let out = ex.canvas;
+      if (!plain) { out = document.createElement('canvas'); compose(out, ex.canvas, s.frame, s.strokes, s.layers, assets.current); }
+      const blob = await new Promise<Blob | null>((res) => out.toBlob(res, 'image/jpeg', 0.95));
+      if (out !== ex.canvas) free(out);
       if (!blob) throw new Error('저장에 실패했습니다');
       const d = new Date(), p = (n: number) => String(n).padStart(2, '0');
       const name = `DEWY_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
@@ -143,31 +338,58 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
   if (error) return (
     <div className="editor"><div className="stage"><div className="msg">{error}<br /><button className="pill" onClick={onExit}>돌아가기</button></div></div></div>
   );
-  if (cropping && img) return (
-    <CropTool img={img} geo={st.geo} params={st.params} onCancel={() => setCropping(false)}
-      onDone={(geo) => { setCropping(false); commit({ ...stRef.current, geo }); }} />
-  );
+  if (cropping && img) {
+    const src = source()!;
+    return (
+      <CropTool src={src.s} iw={src.w} ih={src.h} geo={st.geo} input={toInput(st)} onCancel={() => setCropping(false)}
+        onDone={(geo) => { setCropping(false); commit({ ...stRef.current, geo }); }} />
+    );
+  }
 
   const h = hist.current, cur = ADJUST.find((a) => a.key === tool);
   const dirty = !same(st, INIT);
+  const pickTab = (t: Tab) => { setTab(t); setSub(null); setSel(null); };
+  const pickPreset = (kind: 'filter' | 'effect') => (id: string | null) => {
+    const prev = stRef.current[kind];
+    commit({ ...stRef.current, [kind]: id ? { id, amt: prev?.id === id ? prev.amt : kind === 'filter' ? 80 : 70 } : null });
+  };
+  const subDot = { hsl: st.hsl.some((v) => v !== 0), curve: !same({ ...INIT, curve: st.curve }, INIT), split: st.split.sa > 0 || st.split.ha > 0 };
+  const rd = brush ? brushRadius(brush) : 0;
+
   return (
     <div className="editor">
+      <input ref={photoInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; addPhoto(f); }} />
       <header className="topbar">
-        <button onClick={exit} aria-label="뒤로"><Icon name="back" /></button>
-        <div className="topbar-mid">
-          <button disabled={h.i === 0} onClick={() => step(-1)} aria-label="실행 취소"><Icon name="undo" size={24} /></button>
-          <button disabled={h.i >= h.stack.length - 1} onClick={() => step(1)} aria-label="다시 실행"><Icon name="redo" size={24} /></button>
-        </div>
-        <button className="save" onClick={exportImage} disabled={!img}><Icon name="download" size={20} />저장</button>
+        {brush ? <span className="mode-title">{BRUSH_TITLE[brush.mode]}</span> : <>
+          <button onClick={exit} aria-label="뒤로"><Icon name="back" /></button>
+          <div className="topbar-mid">
+            <button disabled={h.i === 0} onClick={() => step(-1)} aria-label="실행 취소"><Icon name="undo" size={24} /></button>
+            <button disabled={h.i >= h.stack.length - 1} onClick={() => step(1)} aria-label="다시 실행"><Icon name="redo" size={24} /></button>
+          </div>
+          <button className="save" onClick={exportImage} disabled={!img}><Icon name="download" size={20} />저장</button>
+        </>}
       </header>
 
-      <div className="stage" ref={stage}>
+      <div className="stage" ref={stage} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
         <div className="zoom" ref={wrap}>
-          <canvas ref={canvas} style={{ width: fit.w, height: fit.h }} />
+          <div className="view" style={{ width: fit.w, height: fit.h }}>
+            <canvas ref={view} />
+            {trail && brush && (
+              <svg className="trail" viewBox={`0 0 1000 ${1000 / aspect}`} preserveAspectRatio="none">
+                <polyline fill="none" strokeLinecap="round" strokeLinejoin="round"
+                  stroke={brush.mode === 'draw' ? brush.color : 'rgba(255,70,60,.55)'} strokeWidth={(brush.mode === 'draw' ? rd : rd * 2) * 1000}
+                  points={trail.length === 2 ? `${trail[0] * 1000},${(trail[1] * 1000) / aspect} ${trail[0] * 1000 + 0.1},${(trail[1] * 1000) / aspect}` : trail.map((v, i) => (i % 2 ? (v * 1000) / aspect : v * 1000)).join(' ')} />
+              </svg>
+            )}
+            {brush?.srcView && <i className="clone-src" style={{ left: `${brush.srcView[0] * 100}%`, top: `${brush.srcView[1] * 100}%` }} />}
+            {selLayer && !brush && !compare && (
+              <LayerBox layer={selLayer} aspect={aspect} onChange={(p) => patchLayer(selLayer.id, p)} onCommit={() => commit()} onDelete={() => removeLayer(selLayer.id)} />
+            )}
+          </div>
         </div>
         {!img && <div className="msg">불러오는 중…</div>}
         {compare && <span className="badge">원본</span>}
-        {dirty && (
+        {dirty && !brush && (
           <button className="compare" aria-label="원본과 비교 (누르고 있기)"
             onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); setCompare(true); }}
             onPointerUp={() => setCompare(false)} onPointerCancel={() => setCompare(false)}
@@ -175,37 +397,107 @@ export default function Editor({ entry, initialTool, onExit }: Props) {
         )}
       </div>
 
-      <div className="panel">
-        <div className="slider-slot">
-          {tab === 'adjust' && cur && (
-            <Slider label={cur.label} value={st.params[cur.key]} min={cur.min} max={100}
-              onChange={(v) => setSt({ ...stRef.current, params: { ...stRef.current.params, [cur.key]: v } })}
-              onCommit={() => commit()} />
-          )}
-          {tab === 'adjust' && !cur && <p className="hint">조정할 항목을 선택하세요</p>}
+      {brush ? (
+        <div className="panel">
+          <Slider label="크기" value={brush.size} min={1} max={100} onChange={(v) => setBrush({ ...brush, size: v })} onCommit={() => {}} />
+          <div className="brush-opts">
+            {(brush.mode === 'mosaic' || brush.mode === 'blur') && <div className="chips">
+              <button className={brush.mode === 'mosaic' ? 'chip on' : 'chip'} onClick={() => setBrush({ ...brush, mode: 'mosaic' })}>모자이크</button>
+              <button className={brush.mode === 'blur' ? 'chip on' : 'chip'} onClick={() => setBrush({ ...brush, mode: 'blur' })}>흐림</button>
+            </div>}
+            {brush.mode === 'clone' && (brush.src
+              ? <div className="chips"><button className="chip" onClick={() => setBrush({ ...brush, src: undefined, srcView: undefined, off: undefined })}>복사할 곳 다시 지정</button></div>
+              : <p className="hint">복사해 올 곳을 탭하세요</p>)}
+            {brush.mode === 'heal' && <p className="hint">지울 잡티를 탭하거나 문지르세요</p>}
+            {brush.mode === 'draw' && <Swatches colors={PALETTE} value={brush.color} onPick={(c) => setBrush({ ...brush, color: c })} />}
+          </div>
+          <div className="confirm">
+            <button onClick={() => brushDone(false)} aria-label="취소"><Icon name="close" /></button>
+            <div className="confirm-mid">
+              <button disabled={!brush.ops.length && !brush.strokes.length && !brush.src} onClick={brushUndo}><Icon name="undo" size={22} /><span>되돌리기</span></button>
+            </div>
+            <button className="accent" onClick={() => brushDone(true)} aria-label="적용"><Icon name="check" /></button>
+          </div>
         </div>
-        <div className="tools">
-          {tab === 'tools' ? <>
-            <button className="tool" onClick={() => setCropping(true)}><Icon name="crop" /><span>자르기</span></button>
-            <button className="tool" onClick={() => commit({ ...st, geo: rotateGeo(st.geo) })}><Icon name="rotate" /><span>회전</span></button>
-            <button className="tool" onClick={() => commit({ ...st, geo: flipGeo(st.geo) })}><Icon name="flip" /><span>좌우 반전</span></button>
-            <button className="tool" disabled={!dirty} onClick={() => { setTool(null); commit(INIT); }}><Icon name="reset" /><span>전체 초기화</span></button>
-          </> : <>
-            <button className={st.auto ? 'tool on' : 'tool'} onClick={toggleAuto}><Icon name="auto" /><span>자동 조정</span></button>
-            <i className="sep" />
-            {ADJUST.map((a) => (
-              <button key={a.key} className={a.key === tool ? 'tool on' : 'tool'} onClick={() => setTool(a.key === tool ? null : a.key)}>
-                <Icon name={a.key} /><span>{a.label}</span>{st.params[a.key] !== 0 && <em />}
-              </button>
-            ))}
-          </>}
-        </div>
-        <nav className="tabs">
-          <button className={tab === 'tools' ? 'on' : ''} onClick={() => setTab('tools')}>도구</button>
-          <button className={tab === 'adjust' ? 'on' : ''} onClick={() => setTab('adjust')}>조정</button>
-        </nav>
-      </div>
+      ) : (
+        <div className="panel">
+          {selLayer ? (
+            <LayerPanel layer={selLayer} onChange={(p) => patchLayer(selLayer.id, p, true)} onEdit={() => setTextEdit({ id: selLayer.id, value: selLayer.text ?? '' })}
+              onCopy={() => { const c = { ...selLayer, id: uid(), x: Math.min(0.95, selLayer.x + 0.05), y: Math.min(0.95, selLayer.y + 0.05) }; commit({ ...st, layers: [...st.layers, c] }); setSel(c.id); }}
+              onDelete={() => removeLayer(selLayer.id)} onDone={() => setSel(null)} />
+          ) : <>
+            {tab === 'adjust' && sub === 'hsl' && <HslPanel hsl={st.hsl} onChange={(hsl) => live({ hsl })} onCommit={() => commit()} />}
+            {tab === 'adjust' && sub === 'curve' && <CurvePanel curve={st.curve} onChange={(curve) => live({ curve })} onCommit={() => commit()} />}
+            {tab === 'adjust' && sub === 'split' && <SplitPanel split={st.split} onChange={(split) => live({ split })} onCommit={() => commit()} />}
+            {tab === 'deco' && sub === 'sticker' && <StickerPanel onPick={(s) => addLayer({ kind: 'sticker', size: 0.16, text: s })} />}
+            {tab === 'deco' && sub === 'shape' && <ShapePanel onPick={(s) => addLayer({ kind: 'shape', size: 0.3, shape: s, color: '#ffffff', fill: false })} />}
 
+            {tab === 'frame' && <FramePanel frame={st.frame} thumbs={thumbs.frame ?? {}} onPick={(frame) => commit({ ...st, frame })} />}
+            {(tab === 'filter' || tab === 'effect') && <>
+              <div className="slider-slot">
+                {st[tab] ? <Slider label="강도" value={st[tab]!.amt} min={0} max={100} onChange={(v) => live({ [tab]: { ...stRef.current[tab]!, amt: v } })} onCommit={() => commit()} />
+                  : <p className="hint">{tab === 'filter' ? '필터를 선택하세요' : '이펙트를 선택하세요'}</p>}
+              </div>
+              <ThumbRow key={tab} items={tab === 'filter' ? FILTERS : EFFECTS} cats={tab === 'filter' ? FILTER_CATS : EFFECT_CATS} thumbs={thumbs[tab] ?? {}} value={st[tab]?.id ?? null} onPick={pickPreset(tab)} />
+            </>}
+            {tab === 'adjust' && !sub && (
+              <div className="slider-slot">
+                {cur ? <Slider label={cur.label} value={st.params[cur.key]} min={cur.min} max={100}
+                  onChange={(v) => live({ params: { ...stRef.current.params, [cur.key]: v } })} onCommit={() => commit()} />
+                  : <p className="hint">조정할 항목을 선택하세요</p>}
+              </div>
+            )}
+            {(tab === 'tools' || tab === 'deco' || tab === 'adjust') && (
+              <div className="tools">
+                {tab === 'tools' && <>
+                  <button className="tool" onClick={() => setCropping(true)}><Icon name="crop" /><span>자르기</span></button>
+                  <button className="tool" onClick={() => commit({ ...st, geo: rotateGeo(st.geo) })}><Icon name="rotate" /><span>회전</span></button>
+                  <button className="tool" onClick={() => commit({ ...st, geo: flipGeo(st.geo) })}><Icon name="flip" /><span>좌우 반전</span></button>
+                  <button className="tool" onClick={() => startBrush('mosaic')}><Icon name="mosaic" /><span>모자이크</span></button>
+                  <button className="tool" onClick={() => startBrush('clone')}><Icon name="clone" /><span>복제</span></button>
+                  <button className="tool" onClick={() => startBrush('heal')}><Icon name="heal" /><span>잡티 지우기</span></button>
+                  <button className="tool" disabled={!dirty} onClick={() => { setTool(null); commit(INIT); }}><Icon name="reset" /><span>전체 초기화</span></button>
+                </>}
+                {tab === 'deco' && <>
+                  <button className="tool" onClick={() => setTextEdit({ value: '' })}><Icon name="text" /><span>텍스트</span></button>
+                  <button className={sub === 'sticker' ? 'tool on' : 'tool'} onClick={() => setSub(sub === 'sticker' ? null : 'sticker')}><Icon name="sticker" /><span>스티커</span></button>
+                  <button className={sub === 'shape' ? 'tool on' : 'tool'} onClick={() => setSub(sub === 'shape' ? null : 'shape')}><Icon name="shape" /><span>도형</span></button>
+                  <button className="tool" onClick={() => startBrush('draw')}><Icon name="brush" /><span>브러시</span></button>
+                  <button className="tool" onClick={() => photoInput.current?.click()}><Icon name="addphoto" /><span>사진 추가</span></button>
+                  <button className="tool" onClick={addDate}><Icon name="date" /><span>날짜</span></button>
+                </>}
+                {tab === 'adjust' && <>
+                  <button className={st.auto ? 'tool on' : 'tool'} onClick={toggleAuto}><Icon name="auto" /><span>자동 조정</span></button>
+                  <i className="sep" />
+                  {(['hsl', 'curve', 'split'] as const).map((k) => (
+                    <button key={k} className={sub === k ? 'tool on' : 'tool'} onClick={() => { setSub(sub === k ? null : k); setTool(null); }}>
+                      <Icon name={k} /><span>{{ hsl: 'HSL', curve: '커브', split: '스플릿 톤' }[k]}</span>{subDot[k] && <em />}
+                    </button>
+                  ))}
+                  {ADJUST.map((a) => (
+                    <button key={a.key} className={a.key === tool && !sub ? 'tool on' : 'tool'} onClick={() => { setSub(null); setTool(a.key === tool && !sub ? null : a.key); }}>
+                      <Icon name={a.key} /><span>{a.label}</span>{st.params[a.key] !== 0 && <em />}
+                    </button>
+                  ))}
+                </>}
+              </div>
+            )}
+          </>}
+          <nav className="tabs">
+            {TABS.map((t) => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => pickTab(t.id)}>{t.label}</button>)}
+          </nav>
+        </div>
+      )}
+
+      {textEdit && (
+        <div className="overlay text-sheet">
+          <textarea autoFocus value={textEdit.value} placeholder="글을 입력하세요" rows={3} onChange={(e) => setTextEdit({ ...textEdit, value: e.target.value })} />
+          <div className="text-actions">
+            <button className="pill ghost" onClick={() => setTextEdit(null)}>취소</button>
+            <button className="pill accent" onClick={submitText}>완료</button>
+          </div>
+        </div>
+      )}
       {busy && <div className="overlay"><div className="spinner" /><p>{busy}</p></div>}
       {result && (
         <div className="overlay" onClick={closeResult}>

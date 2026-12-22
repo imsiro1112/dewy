@@ -18,7 +18,7 @@ export function useFit(ref: RefObject<HTMLElement | null>, aspect: number, pad =
 }
 
 /** 두 손가락 확대·이동, 두 번 탭으로 확대/원래대로 */
-export function useZoom(stage: RefObject<HTMLElement | null>, target: RefObject<HTMLElement | null>, enabled: boolean) {
+export function useZoom(stage: RefObject<HTMLElement | null>, target: RefObject<HTMLElement | null>, enabled: boolean, lockOne?: RefObject<boolean>) {
   useEffect(() => {
     const el = stage.current, tg = target.current;
     if (!el || !tg) return;
@@ -35,11 +35,11 @@ export function useZoom(stage: RefObject<HTMLElement | null>, target: RefObject<
       const r = el.getBoundingClientRect();
       return { x: e.clientX - r.left - r.width / 2, y: e.clientY - r.top - r.height / 2 };
     };
-    const down = (e: PointerEvent) => { if ((e.target as HTMLElement).closest('button')) return; ptrs.set(e.pointerId, rel(e)); el.setPointerCapture(e.pointerId); };
+    const down = (e: PointerEvent) => { if ((e.target as HTMLElement).closest('button,[data-nozoom]')) return; ptrs.set(e.pointerId, rel(e)); el.setPointerCapture(e.pointerId); };
     const move = (e: PointerEvent) => {
       const prev = ptrs.get(e.pointerId); if (!prev) return;
       const cur = rel(e);
-      if (ptrs.size === 1) { if (t.s > 1) { t.x += cur.x - prev.x; t.y += cur.y - prev.y; } }
+      if (ptrs.size === 1) { if (t.s > 1 && !lockOne?.current) { t.x += cur.x - prev.x; t.y += cur.y - prev.y; } }
       else if (ptrs.size === 2) {
         const other = [...ptrs.entries()].find(([id]) => id !== e.pointerId)![1];
         const pd = Math.hypot(prev.x - other.x, prev.y - other.y) || 1, nd = Math.hypot(cur.x - other.x, cur.y - other.y);
@@ -51,7 +51,7 @@ export function useZoom(stage: RefObject<HTMLElement | null>, target: RefObject<
     };
     const up = (e: PointerEvent) => {
       if (!ptrs.delete(e.pointerId)) return;
-      if (ptrs.size === 0 && e.type === 'pointerup') {
+      if (ptrs.size === 0 && e.type === 'pointerup' && !lockOne?.current) {
         const now = performance.now();
         if (now - lastTap < 280) {
           if (t.s > 1) { t.s = 1; t.x = 0; t.y = 0; } else { const p = rel(e); t.s = 2.5; t.x = -p.x * 1.5; t.y = -p.y * 1.5; }
@@ -68,5 +68,5 @@ export function useZoom(stage: RefObject<HTMLElement | null>, target: RefObject<
       el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
       tg.style.transform = '';
     };
-  }, [stage, target, enabled]);
+  }, [stage, target, enabled, lockOne]);
 }

@@ -29,7 +29,7 @@ export default function App() {
         ? <Editor key={entry.id} entry={entry} initialTool={tool} onExit={() => { setEntry(null); refresh(); }} />
         : <Home recents={recents}
             onPick={(t) => { pending.current = t; input.current?.click(); }}
-            onOpen={(r) => { setTool(undefined); setEntry({ id: r.id, file: r.file, state: r.state }); }}
+            onOpen={(r) => { setTool(undefined); setEntry({ id: r.id, file: r.file, state: r.state, assets: r.assets }); }}
             onClear={() => clearRecents().then(refresh)} />}
     </>
   );
